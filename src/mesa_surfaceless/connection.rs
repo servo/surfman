@@ -30,6 +30,20 @@ pub struct NativeConnectionWrapper {
 unsafe impl Send for NativeConnectionWrapper {}
 unsafe impl Sync for NativeConnectionWrapper {}
 
+impl NativeConnection {
+    /// Returns the current native connection, if applicable.
+    #[inline]
+    pub fn current() -> Result<NativeConnection, Error> {
+        let egl_display = EGL_FUNCTIONS.with(|egl| unsafe { egl.GetCurrentDisplay() });
+        if egl_display == egl::NO_DISPLAY {
+            return Err(Error::NoCurrentConnection);
+        }
+        Ok(NativeConnection(Arc::new(NativeConnectionWrapper {
+            egl_display,
+        })))
+    }
+}
+
 impl SurfacelessMesaConnection {
     /// Opens a surfaceless Mesa display.
     #[inline]
@@ -112,5 +126,61 @@ impl SurfacelessMesaConnection {
         _: raw_window_handle::DisplayHandle,
     ) -> Result<SurfacelessMesaConnection, Error> {
         Err(Error::IncompatibleRawDisplayHandle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NativeConnection, SurfacelessMesaConnection};
+    use crate::{ContextAttributeFlags, ContextAttributes, Error, GLVersion};
+    use std::thread;
+
+    #[test]
+    fn test_connection_from_the_current_display_creates_contexts() {
+        // A thread without a current context has no current display.
+        thread::spawn(|| {
+            assert!(matches!(
+                NativeConnection::current(),
+                Err(Error::NoCurrentConnection)
+            ));
+        })
+        .join()
+        .unwrap();
+
+        let connection = SurfacelessMesaConnection::new().unwrap();
+        let adapter = connection.create_adapter(Default::default()).unwrap();
+        let device = match connection.create_device(&adapter) {
+            Ok(device) => device,
+            Err(Error::RequiredExtensionUnavailable) => {
+                // Can't run this test on this hardware.
+                return;
+            }
+            Err(error) => panic!("Failed to create device: {error:?}"),
+        };
+        let descriptor = device
+            .create_context_descriptor(&ContextAttributes {
+                version: GLVersion::new(3, 0),
+                flags: ContextAttributeFlags::empty(),
+            })
+            .unwrap();
+        let mut context = device.create_context(&descriptor, None).unwrap();
+        device.make_context_current(&context).unwrap();
+
+        let current_connection = NativeConnection::current().unwrap();
+        assert_eq!(
+            current_connection.0.egl_display,
+            connection.native_connection.egl_display
+        );
+
+        // A connection made from the current display creates contexts on it.
+        let current_connection =
+            unsafe { SurfacelessMesaConnection::from_native_connection(current_connection) }
+                .unwrap();
+        let other_device = current_connection.create_device(&adapter).unwrap();
+        let mut other_context = other_device.create_context(&descriptor, None).unwrap();
+        other_device.make_context_current(&other_context).unwrap();
+
+        other_device.destroy_context(&mut other_context).unwrap();
+        device.destroy_context(&mut context).unwrap();
     }
 }
