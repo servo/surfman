@@ -1,5 +1,7 @@
 //! Offscreen buffer surface used by the Apple backends.
 
+#[cfg(angle_metal)]
+use crate::angle_metal::surface::AngleMetalBufferBinding;
 use crate::cgl::surface::CglBinding;
 use crate::{BufferHandle, ContextID, Error, SurfaceID, SurfaceInfo};
 
@@ -19,6 +21,8 @@ pub struct IoSurfaceBuffer {
 /// The objects that bind an [`IoSurfaceBuffer`] to the context of the backend that created it.
 pub(crate) enum IoSurfaceBinding {
     Cgl(CglBinding),
+    #[cfg(angle_metal)]
+    AngleMetal(AngleMetalBufferBinding),
 }
 
 unsafe impl Send for IoSurfaceBuffer {}
@@ -58,6 +62,8 @@ impl IoSurfaceBuffer {
     pub(crate) fn context_id(&self) -> ContextID {
         match self.binding {
             IoSurfaceBinding::Cgl(ref binding) => binding.context_id,
+            #[cfg(angle_metal)]
+            IoSurfaceBinding::AngleMetal(ref binding) => binding.context_id,
         }
     }
 
@@ -72,6 +78,8 @@ impl IoSurfaceBuffer {
             context_id: self.context_id(),
             framebuffer_object: match self.binding {
                 IoSurfaceBinding::Cgl(ref binding) => binding.framebuffer_object,
+                #[cfg(angle_metal)]
+                IoSurfaceBinding::AngleMetal(ref binding) => binding.framebuffer_object,
             },
         }
     }
