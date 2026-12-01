@@ -1,5 +1,7 @@
 //! A platform-independent representation of a display device.
 
+#[cfg(any(android_platform, angle, free_unix, ohos_platform))]
+use crate::base::egl::device::EglDevice;
 use crate::macros::{dispatch, enum_conversion};
 use crate::{
     Adapter, Context, ContextAttributes, ContextDescriptor, ContextID, Error, GLApi,
@@ -365,5 +367,60 @@ impl Device {
     /// It is only legal to read from, not write to, this texture object.
     pub fn surface_texture_object(&self, surface_texture: &SurfaceTexture) -> Option<Texture> {
         dispatch!(Device, self, device => device.surface_texture_object(surface_texture))
+    }
+
+    /// Returns a structure holding pointers to the raw EGL objects
+    /// backing a Surfman device and context (if present).
+    #[cfg(any(android_platform, angle, free_unix, ohos_platform))]
+    pub fn egl_device(&self, context: Option<&Context>) -> EglDevice {
+        use crate::base::egl::device::lookup_egl_extension;
+
+        let (egl_display, egl_context) = match self {
+            #[cfg(all(windows_platform, feature = "sm-angle"))]
+            Device::Angle(device) => (
+                device.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[cfg(any(android_platform, ohos_platform))]
+            Device::HardwareBuffer(device) => (
+                device.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[cfg(free_unix)]
+            Device::SurfacelessMesa(device) => (
+                device.native_connection.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[cfg(wayland_platform)]
+            Device::Wayland(device) => (
+                device.native_connection.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[cfg(x11_platform)]
+            Device::X11(device) => (
+                device.native_connection.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[allow(unreachable_patterns)]
+            _ => panic!("Device is not EGL-backed"),
+        };
+
+        let egl_config = egl_context.map(|ctx| {
+            use crate::base::egl::context::{egl_config_from_id, get_context_attr};
+            use crate::egl::{EGLint, CONFIG_ID};
+
+            let display = egl_display.clone();
+            unsafe {
+                let config_id = get_context_attr(display, ctx, CONFIG_ID as EGLint);
+                egl_config_from_id(display, config_id)
+            }
+        });
+
+        EglDevice {
+            egl_display,
+            egl_context,
+            egl_config,
+            egl_get_proc_address: lookup_egl_extension,
+        }
     }
 }

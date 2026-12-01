@@ -117,3 +117,15 @@ pub(crate) fn lookup_gles_symbol(_: &CStr) -> *const c_void {
 pub(crate) unsafe fn lookup_egl_extension(name: &CStr) -> *mut c_void {
     EGL_FUNCTIONS.with(|egl| mem::transmute(egl.GetProcAddress(name.as_ptr())))
 }
+
+/// Raw EGL objects backing a Surfman device/context.
+pub struct EglDevice {
+    /// `EGLDisplay` used by this device.
+    pub egl_display: *const c_void,
+    /// `EGLContext` for `context`, if present.
+    pub egl_context: Option<*const c_void>,
+    /// `EGLConfig` for `context`, if present.
+    pub egl_config: Option<*const c_void>,
+    /// Wrapper around `eglGetProcAddress`.
+    pub egl_get_proc_address: unsafe fn(&CStr) -> *mut c_void,
+}
