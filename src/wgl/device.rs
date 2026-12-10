@@ -14,7 +14,9 @@ use crate::wgl::context::{
 use crate::wgl::surface::{
     SurfaceDataGuard, WglBufferBinding, WglSurface, WglSurfaceTexture, WglWindowBinding,
 };
-use crate::windows::surface::{Direct3dBinding, Direct3dSurface, Win32Binding, Win32Surface};
+use crate::windows::surface::{
+    open_shared_texture, share_handle, Direct3dBinding, Direct3dSurface, Win32Binding, Win32Surface,
+};
 use crate::{
     gl, gl_utils, Adapter, AdapterPreferences, BufferHandle, Context, ContextAttributeFlags,
     ContextAttributes, ContextDescriptor, Error, GLApi, GLVersion, Gl, OffscreenSurface,
@@ -1290,37 +1292,20 @@ impl WglDevice {
         surface_texture.wgl().ok()?.gl_texture
     }
 
-    /// Creates a buffer surface of the given context that renders into the Direct3D 11 texture
-    /// behind a DXGI share handle.
+    /// Creates a buffer surface of the given context that renders into a Direct3D 11 texture.
     pub fn import_buffer_handle(
         &self,
         context: &Context,
         handle: &BufferHandle,
     ) -> Result<OffscreenSurface, Error> {
-        let BufferHandle::D3DTexture(dxgi_share_handle) = *handle;
-
+        let BufferHandle::D3DTexture(texture) = handle;
+        let dxgi_share_handle = share_handle(texture)?;
+        let (d3d11_texture, size) = open_shared_texture(&self.d3d11_device, dxgi_share_handle)?;
+        let _guard = self.temporarily_make_context_current(context)?;
         unsafe {
-            let mut d3d11_texture = ptr::null_mut();
-            let result = self.d3d11_device.OpenSharedResource(
-                dxgi_share_handle,
-                &ID3D11Texture2D::uuidof(),
-                &mut d3d11_texture,
-            );
-            if !winerror::SUCCEEDED(result) || d3d11_texture.is_null() {
-                return Err(Error::SurfaceImportFailed(WindowingApiError::Failed));
-            }
-            let d3d11_texture = ComPtr::from_raw(d3d11_texture as *mut ID3D11Texture2D);
-            let mut d3d11_texture2d_desc = mem::zeroed();
-            d3d11_texture.GetDesc(&mut d3d11_texture2d_desc);
-            let size = Size2D::new(
-                d3d11_texture2d_desc.Width as i32,
-                d3d11_texture2d_desc.Height as i32,
-            );
-
-            let _guard = self.temporarily_make_context_current(context)?;
             self.create_surface_from_d3d11_texture(context, &size, d3d11_texture, dxgi_share_handle)
-                .map(Into::into)
         }
+        .map(Into::into)
     }
 }
 

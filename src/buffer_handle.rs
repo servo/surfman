@@ -8,7 +8,9 @@ use objc2_core_foundation::CFRetained;
 #[cfg(macos_platform)]
 use objc2_io_surface::IOSurfaceRef;
 #[cfg(windows_platform)]
-use winapi::um::winnt::HANDLE;
+use winapi::um::d3d11::ID3D11Texture2D;
+#[cfg(windows_platform)]
+use wio::com::ComPtr;
 
 /// A native handle to the memory of a buffer surface.
 ///
@@ -22,14 +24,14 @@ pub enum BufferHandle {
     /// An `IOSurface`, on macOS.
     #[cfg(macos_platform)]
     IoSurface(CFRetained<IOSurfaceRef>),
-    /// The DXGI share handle of a Direct3D 11 texture, as returned by
-    /// `IDXGIResource::GetSharedHandle`. It is not an NT handle and must not be closed.
+    /// A Direct3D 11 texture, which other Direct3D 11 devices open through its DXGI share handle
+    /// (`IDXGIResource::GetSharedHandle`). Holding it keeps the texture alive.
     #[cfg(windows_platform)]
-    D3DTexture(HANDLE),
+    D3DTexture(ComPtr<ID3D11Texture2D>),
     /// An Android `AHardwareBuffer` or an OpenHarmony `OH_NativeBuffer`.
     #[cfg(any(android_platform, ohos_platform))]
     HardwareBuffer(NativeHardwareBuffer),
 }
 
-// A DXGI share handle is valid in the whole process, and `IOSurface`s can be used from any thread.
+// Direct3D 11 textures and `IOSurface`s can be used, and released, from any thread.
 unsafe impl Send for BufferHandle {}

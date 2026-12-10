@@ -4,12 +4,20 @@
 use crate::angle::surface::{AngleBufferBinding, AngleWindowBinding};
 #[cfg(wgl)]
 use crate::wgl::surface::{WglBufferBinding, WglWindowBinding};
-use crate::{BufferHandle, ContextID, SurfaceID, SurfaceInfo};
+use crate::{BufferHandle, ContextID, Error, SurfaceID, SurfaceInfo, WindowingApiError};
 
 use euclid::default::Size2D;
 use std::fmt::{self, Debug, Formatter};
+use std::mem;
+use std::os::raw::c_void;
+use std::ptr;
+use winapi::shared::dxgi::IDXGIResource;
 use winapi::shared::ntdef::HANDLE;
 use winapi::shared::windef::HWND;
+use winapi::shared::winerror;
+use winapi::um::d3d11::{ID3D11Device, ID3D11Texture2D};
+use winapi::Interface;
+use wio::com::ComPtr;
 
 /// An offscreen surface backed by a Direct3D 11 texture.
 ///
@@ -48,6 +56,39 @@ pub(crate) enum Win32Binding {
 unsafe impl Send for Direct3dSurface {}
 unsafe impl Send for Win32Surface {}
 
+/// Returns the DXGI share handle of a shareable Direct3D 11 texture.
+pub(crate) fn share_handle(texture: &ComPtr<ID3D11Texture2D>) -> Result<HANDLE, Error> {
+    let dxgi_resource = texture
+        .cast::<IDXGIResource>()
+        .map_err(|_| Error::SurfaceExportFailed(WindowingApiError::Failed))?;
+    let mut share_handle = ptr::null_mut();
+    let result = unsafe { dxgi_resource.GetSharedHandle(&mut share_handle) };
+    if !winerror::SUCCEEDED(result) || share_handle.is_null() {
+        return Err(Error::SurfaceExportFailed(WindowingApiError::Failed));
+    }
+    Ok(share_handle)
+}
+
+/// Opens the Direct3D 11 texture behind a DXGI share handle on `device`, and returns it with its
+/// size.
+pub(crate) fn open_shared_texture(
+    device: &ComPtr<ID3D11Device>,
+    share_handle: HANDLE,
+) -> Result<(ComPtr<ID3D11Texture2D>, Size2D<i32>), Error> {
+    let mut texture: *mut c_void = ptr::null_mut();
+    let result = unsafe {
+        device.OpenSharedResource(share_handle, &ID3D11Texture2D::uuidof(), &mut texture)
+    };
+    if !winerror::SUCCEEDED(result) || texture.is_null() {
+        return Err(Error::SurfaceImportFailed(WindowingApiError::Failed));
+    }
+    let texture = unsafe { ComPtr::from_raw(texture as *mut ID3D11Texture2D) };
+    let mut description = unsafe { mem::zeroed() };
+    unsafe { texture.GetDesc(&mut description) };
+    let size = Size2D::new(description.Width as i32, description.Height as i32);
+    Ok((texture, size))
+}
+
 impl Direct3dSurface {
     /// Returns the size of the surface.
     #[inline]
@@ -61,8 +102,19 @@ impl Direct3dSurface {
         self.share_handle
     }
 
-    pub(crate) fn buffer_handle(&self) -> BufferHandle {
-        BufferHandle::D3DTexture(self.share_handle)
+    /// Returns the Direct3D 11 texture the surface renders into, until it is destroyed.
+    fn d3d11_texture(&self) -> Option<&ComPtr<ID3D11Texture2D>> {
+        match self.binding {
+            #[cfg(angle)]
+            Direct3dBinding::Angle(ref binding) => binding.texture.as_ref(),
+            #[cfg(wgl)]
+            Direct3dBinding::Wgl(ref binding) => Some(&binding.d3d11_texture),
+        }
+    }
+
+    pub(crate) fn buffer_handle(&self) -> Result<BufferHandle, Error> {
+        let texture = self.d3d11_texture().ok_or(Error::IncompatibleSurface)?;
+        Ok(BufferHandle::D3DTexture(texture.clone()))
     }
 
     pub(crate) fn id(&self) -> SurfaceID {

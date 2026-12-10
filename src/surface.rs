@@ -336,7 +336,7 @@ impl OffscreenSurface {
             #[cfg(android_platform)]
             OffscreenSurface::Android(surface) => surface.0.buffer_handle(),
             #[cfg(windows_platform)]
-            OffscreenSurface::Direct3d(surface) => Ok(surface.buffer_handle()),
+            OffscreenSurface::Direct3d(surface) => surface.buffer_handle(),
             #[cfg(macos_platform)]
             OffscreenSurface::IoSurface(surface) => Ok(surface.buffer_handle()),
             #[cfg(ohos_platform)]
