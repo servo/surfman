@@ -511,9 +511,9 @@ impl HardwareBufferDevice {
         let surface = surface.ohos()?;
         match NonNull::new(surface.0.hardware_buffer) {
             Some(hardware_buffer) => unsafe {
-                Ok(BufferHandle::HardwareBuffer(
-                    NativeHardwareBuffer::from_raw(hardware_buffer.cast()),
-                ))
+                Ok(BufferHandle::HardwareBuffer(NativeHardwareBuffer::retain(
+                    hardware_buffer.cast(),
+                )))
             },
             None => Err(Error::SurfaceExportFailed(WindowingApiError::Failed)),
         }
@@ -556,7 +556,7 @@ impl NativeHardwareBuffer {
     /// # Safety
     ///
     /// `buffer` must point to a live native buffer.
-    pub unsafe fn from_raw(buffer: NonNull<c_void>) -> NativeHardwareBuffer {
+    pub unsafe fn retain(buffer: NonNull<c_void>) -> NativeHardwareBuffer {
         unsafe { platform::acquire_native_buffer(buffer.as_ptr().cast()) };
         NativeHardwareBuffer(buffer.cast())
     }
