@@ -33,7 +33,6 @@ use std::os::raw::{c_int, c_void};
 use std::ptr;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
-use winapi::shared::dxgi::IDXGIResource;
 use winapi::shared::dxgi::{IDXGIAdapter, IDXGIDevice};
 use winapi::shared::dxgiformat::DXGI_FORMAT_R8G8B8A8_UNORM;
 use winapi::shared::dxgitype::DXGI_SAMPLE_DESC;
@@ -805,7 +804,7 @@ impl WglDevice {
                 MiscFlags: D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
             };
             let mut d3d11_texture = ptr::null_mut();
-            let mut result = self.d3d11_device.CreateTexture2D(
+            let result = self.d3d11_device.CreateTexture2D(
                 &d3d11_texture2d_desc,
                 ptr::null(),
                 &mut d3d11_texture,
@@ -816,41 +815,26 @@ impl WglDevice {
             assert!(!d3d11_texture.is_null());
             let d3d11_texture = ComPtr::from_raw(d3d11_texture);
 
-            // Upcast it to a DXGI resource.
-            let mut dxgi_resource: *mut IDXGIResource = ptr::null_mut();
-            result = d3d11_texture.QueryInterface(
-                &IDXGIResource::uuidof(),
-                &mut dxgi_resource as *mut *mut IDXGIResource as *mut *mut c_void,
-            );
-            assert!(winerror::SUCCEEDED(result));
-            assert!(!dxgi_resource.is_null());
-            let dxgi_resource = ComPtr::from_raw(dxgi_resource);
-
-            // Get the share handle. We'll need it both to bind to GL and to share the texture
-            // across contexts.
-            let mut dxgi_share_handle = INVALID_HANDLE_VALUE;
-            result = dxgi_resource.GetSharedHandle(&mut dxgi_share_handle);
-            assert!(winerror::SUCCEEDED(result));
-            assert_ne!(dxgi_share_handle, INVALID_HANDLE_VALUE);
-
-            self.create_surface_from_d3d11_texture(context, size, d3d11_texture, dxgi_share_handle)
+            self.create_surface_from_texture(context, size, d3d11_texture)
                 .map(Into::into)
         }
     }
 
     // Wraps a shareable Direct3D 11 texture in a surface that GL renders to through
     // `WGL_NV_DX_interop`. The context must be current.
-    unsafe fn create_surface_from_d3d11_texture(
+    unsafe fn create_surface_from_texture(
         &self,
         context: &Context,
         size: &Size2D<i32>,
         d3d11_texture: ComPtr<ID3D11Texture2D>,
-        dxgi_share_handle: HANDLE,
     ) -> Result<Direct3dSurface, Error> {
         let dx_interop_functions = WGL_EXTENSION_FUNCTIONS
             .dx_interop_functions
             .as_ref()
             .ok_or(Error::RequiredExtensionUnavailable)?;
+        // Get the share handle. We'll need it both to bind to GL and to share the texture
+        // across contexts.
+        let dxgi_share_handle = share_handle(&d3d11_texture)?;
 
         unsafe {
             // Tell GL about the share handle.
@@ -1299,13 +1283,10 @@ impl WglDevice {
         handle: &BufferHandle,
     ) -> Result<OffscreenSurface, Error> {
         let BufferHandle::D3DTexture(texture) = handle;
-        let dxgi_share_handle = share_handle(texture)?;
-        let (d3d11_texture, size) = open_shared_texture(&self.d3d11_device, dxgi_share_handle)?;
+        let (d3d11_texture, size) =
+            open_shared_texture(&self.d3d11_device, share_handle(texture)?)?;
         let _guard = self.temporarily_make_context_current(context)?;
-        unsafe {
-            self.create_surface_from_d3d11_texture(context, &size, d3d11_texture, dxgi_share_handle)
-        }
-        .map(Into::into)
+        unsafe { self.create_surface_from_texture(context, &size, d3d11_texture) }.map(Into::into)
     }
 }
 
