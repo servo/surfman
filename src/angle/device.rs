@@ -1123,12 +1123,6 @@ impl AngleDevice {
         surface_texture.angle().ok()?.gl_texture
     }
 
-    /// Returns the DXGI share handle of the Direct3D 11 texture behind a buffer surface, which
-    /// other devices, graphics APIs or processes can open.
-    pub fn buffer_handle(&self, surface: &OffscreenSurface) -> Result<BufferHandle, Error> {
-        Ok(BufferHandle::D3DTexture(surface.direct3d()?.share_handle))
-    }
-
     /// Creates a buffer surface of the given context that renders into the Direct3D 11 texture
     /// behind a DXGI share handle.
     pub fn import_buffer_handle(

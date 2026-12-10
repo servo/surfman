@@ -549,12 +549,6 @@ impl WaylandDevice {
         surface_texture.wayland().ok()?.0.texture_object
     }
 
-    /// Returns a native handle to the memory of a buffer surface. Buffer surfaces can't be shared
-    /// on this platform yet, so an `UnsupportedOnThisPlatform` error is returned.
-    pub fn buffer_handle(&self, _: &OffscreenSurface) -> Result<BufferHandle, Error> {
-        Err(Error::UnsupportedOnThisPlatform)
-    }
-
     /// Creates a buffer surface that renders into the memory behind a native handle. There are no
     /// native handles on this platform yet.
     pub fn import_buffer_handle(

@@ -1,7 +1,7 @@
 //! Offscreen buffer surface used by the Apple backends.
 
 use crate::cgl::surface::CglBinding;
-use crate::{ContextID, Error, SurfaceID, SurfaceInfo};
+use crate::{BufferHandle, ContextID, Error, SurfaceID, SurfaceInfo};
 
 use euclid::default::Size2D;
 use objc2_core_foundation::CFRetained;
@@ -74,6 +74,10 @@ impl IoSurfaceBuffer {
                 IoSurfaceBinding::Cgl(ref binding) => binding.framebuffer_object,
             },
         }
+    }
+
+    pub(crate) fn buffer_handle(&self) -> BufferHandle {
+        BufferHandle::IoSurface(self.io_surface.clone())
     }
 }
 

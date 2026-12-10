@@ -890,14 +890,6 @@ impl CglDevice {
         self.0.native_surface(&binding.system_surface)
     }
 
-    /// Returns the `IOSurface` behind a buffer surface, which other devices, graphics APIs or
-    /// processes can use.
-    pub fn buffer_handle(&self, surface: &OffscreenSurface) -> Result<BufferHandle, Error> {
-        Ok(BufferHandle::IoSurface(
-            surface.io_surface()?.io_surface.clone(),
-        ))
-    }
-
     /// Creates a buffer surface of the given context that renders into an `IOSurface`.
     pub fn import_buffer_handle(
         &self,

@@ -2,7 +2,7 @@
 
 use crate::context::ContextID;
 use crate::macros::enum_conversion;
-use crate::Error;
+use crate::{BufferHandle, Error};
 use euclid::default::Size2D;
 use std::fmt::{self, Display, Formatter};
 
@@ -323,6 +323,26 @@ impl OffscreenSurface {
             OffscreenSurface::Ohos(surface) => surface.0.info(),
             #[cfg(free_unix)]
             OffscreenSurface::Pbuffer(surface) => surface.0.info(),
+        }
+    }
+
+    /// Returns a native handle to the memory of the surface, which other devices, graphics APIs
+    /// or processes can import, for example with [`crate::Device::import_buffer_handle`].
+    ///
+    /// Not every surface can be shared this way. When this one can't, an
+    /// `UnsupportedOnThisPlatform` error is returned.
+    pub fn buffer_handle(&self) -> Result<BufferHandle, Error> {
+        match self {
+            #[cfg(android_platform)]
+            OffscreenSurface::Android(surface) => surface.0.buffer_handle(),
+            #[cfg(windows_platform)]
+            OffscreenSurface::Direct3d(surface) => Ok(surface.buffer_handle()),
+            #[cfg(macos_platform)]
+            OffscreenSurface::IoSurface(surface) => Ok(surface.buffer_handle()),
+            #[cfg(ohos_platform)]
+            OffscreenSurface::Ohos(surface) => surface.0.buffer_handle(),
+            #[cfg(free_unix)]
+            OffscreenSurface::Pbuffer(_) => Err(Error::UnsupportedOnThisPlatform),
         }
     }
 }

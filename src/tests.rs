@@ -798,7 +798,7 @@ pub fn test_buffer_handle_import() {
             .unwrap()
             .try_into()
             .unwrap();
-        let handle = match environment.device.buffer_handle(&red_surface) {
+        let handle = match red_surface.buffer_handle() {
             Ok(handle) => Some(handle),
             Err(Error::RequiredExtensionUnavailable | Error::UnsupportedOnThisPlatform) => None,
             Err(error) => panic!("Failed to export the surface: {error:?}"),

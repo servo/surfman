@@ -159,6 +159,14 @@ impl NativeBufferSurface {
     pub(crate) fn id(&self) -> SurfaceID {
         SurfaceID(self.egl_image as usize)
     }
+
+    pub(crate) fn buffer_handle(&self) -> Result<BufferHandle, Error> {
+        let hardware_buffer = NonNull::new(self.hardware_buffer)
+            .ok_or(Error::SurfaceExportFailed(WindowingApiError::Failed))?;
+        Ok(BufferHandle::HardwareBuffer(unsafe {
+            NativeHardwareBuffer::retain(hardware_buffer.cast())
+        }))
+    }
 }
 
 impl HardwareBufferSurface {
@@ -500,23 +508,6 @@ impl HardwareBufferDevice {
     #[inline]
     pub fn surface_texture_object(&self, surface_texture: &SurfaceTexture) -> Option<Texture> {
         surface_texture.hardware_buffer().ok()?.texture_object
-    }
-
-    /// Returns the native buffer behind a buffer surface (an `AHardwareBuffer` on Android, an
-    /// `OH_NativeBuffer` on OHOS), which other devices, graphics APIs or processes can use.
-    pub fn buffer_handle(&self, surface: &OffscreenSurface) -> Result<BufferHandle, Error> {
-        #[cfg(android_platform)]
-        let surface = surface.android()?;
-        #[cfg(ohos_platform)]
-        let surface = surface.ohos()?;
-        match NonNull::new(surface.0.hardware_buffer) {
-            Some(hardware_buffer) => unsafe {
-                Ok(BufferHandle::HardwareBuffer(NativeHardwareBuffer::retain(
-                    hardware_buffer.cast(),
-                )))
-            },
-            None => Err(Error::SurfaceExportFailed(WindowingApiError::Failed)),
-        }
     }
 
     /// Creates a buffer surface of the given context that renders into a native buffer (an

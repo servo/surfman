@@ -4,7 +4,7 @@
 use crate::angle::surface::{AngleBufferBinding, AngleWindowBinding};
 #[cfg(wgl)]
 use crate::wgl::surface::{WglBufferBinding, WglWindowBinding};
-use crate::{ContextID, SurfaceID, SurfaceInfo};
+use crate::{BufferHandle, ContextID, SurfaceID, SurfaceInfo};
 
 use euclid::default::Size2D;
 use std::fmt::{self, Debug, Formatter};
@@ -59,6 +59,10 @@ impl Direct3dSurface {
     #[inline]
     pub fn share_handle(&self) -> HANDLE {
         self.share_handle
+    }
+
+    pub(crate) fn buffer_handle(&self) -> BufferHandle {
+        BufferHandle::D3DTexture(self.share_handle)
     }
 
     pub(crate) fn id(&self) -> SurfaceID {

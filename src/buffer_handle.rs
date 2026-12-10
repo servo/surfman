@@ -12,11 +12,11 @@ use winapi::um::winnt::HANDLE;
 
 /// A native handle to the memory of a buffer surface.
 ///
-/// A handle comes from [`crate::Device::buffer_handle`] and can be imported into another device
-/// with [`crate::Device::import_buffer_handle`], or into another graphics API that understands
-/// the native handle. The handle refers to the same memory as the surface: whatever is rendered
-/// to one is visible through the other, so access from different devices or APIs must be ordered
-/// by the caller.
+/// A handle comes from [`crate::OffscreenSurface::buffer_handle`] and can be imported into another
+/// device with [`crate::Device::import_buffer_handle`], or into another graphics API that
+/// understands the native handle. The handle refers to the same memory as the surface: whatever is
+/// rendered to one is visible through the other, so access from different devices or APIs must be
+/// ordered by the caller.
 #[derive(Debug)]
 pub enum BufferHandle {
     /// An `IOSurface`, on macOS.

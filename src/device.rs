@@ -367,15 +367,6 @@ impl Device {
         dispatch!(Device, self, device => device.surface_texture_object(surface_texture))
     }
 
-    /// Returns a native handle to the memory of a buffer surface, which other devices, graphics
-    /// APIs or processes can import.
-    ///
-    /// Not every buffer surface can be shared this way. When this one can't, an
-    /// `UnsupportedOnThisPlatform` or `RequiredExtensionUnavailable` error is returned.
-    pub fn buffer_handle(&self, surface: &OffscreenSurface) -> Result<BufferHandle, Error> {
-        dispatch!(Device, self, device => device.buffer_handle(surface))
-    }
-
     /// Creates a buffer surface of the given context that renders into the memory behind a native
     /// handle.
     ///
