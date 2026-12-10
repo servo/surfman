@@ -2,7 +2,7 @@
 
 use crate::macros::{dispatch, enum_conversion};
 use crate::{
-    Adapter, Context, ContextAttributes, ContextDescriptor, ContextID, Error, GLApi,
+    Adapter, BufferHandle, Context, ContextAttributes, ContextDescriptor, ContextID, Error, GLApi,
     OffscreenSurface, Surface, SurfaceAccess, SurfaceInfo, SurfaceTexture, WindowSurface,
 };
 use euclid::default::Size2D;
@@ -365,5 +365,19 @@ impl Device {
     /// It is only legal to read from, not write to, this texture object.
     pub fn surface_texture_object(&self, surface_texture: &SurfaceTexture) -> Option<Texture> {
         dispatch!(Device, self, device => device.surface_texture_object(surface_texture))
+    }
+
+    /// Creates a buffer surface of the given context that renders into the memory behind a native
+    /// handle.
+    ///
+    /// The surface can be bound to the context, or wrapped in a surface texture to read the
+    /// handle's contents. It must be destroyed with `destroy_offscreen_surface()` like any other
+    /// offscreen surface.
+    pub fn import_buffer_handle(
+        &self,
+        context: &Context,
+        handle: &BufferHandle,
+    ) -> Result<OffscreenSurface, Error> {
+        dispatch!(Device, self, device => device.import_buffer_handle(context, handle))
     }
 }

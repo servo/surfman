@@ -20,11 +20,13 @@ use crate::egl::types::{
     EGLAttrib, EGLConfig, EGLDeviceEXT, EGLDisplay, EGLNativeWindowType, EGLSurface, EGLint,
 };
 use crate::surface::Framebuffer;
-use crate::windows::surface::{Direct3dBinding, Direct3dSurface, Win32Binding, Win32Surface};
+use crate::windows::surface::{
+    open_shared_texture, share_handle, Direct3dBinding, Direct3dSurface, Win32Binding, Win32Surface,
+};
 use crate::{
-    egl, gl, Adapter, Context, ContextAttributes, ContextDescriptor, EglContextDescriptor, Error,
-    GLApi, Gl, OffscreenSurface, Surface, SurfaceAccess, SurfaceInfo, SurfaceTexture,
-    WindowSurface,
+    egl, gl, Adapter, BufferHandle, Context, ContextAttributes, ContextDescriptor,
+    EglContextDescriptor, Error, GLApi, Gl, OffscreenSurface, Surface, SurfaceAccess, SurfaceInfo,
+    SurfaceTexture, WindowSurface,
 };
 use euclid::default::Size2D;
 use glow::HasContext;
@@ -734,6 +736,20 @@ impl AngleDevice {
                     Synchronization::None
                 };
 
+                // Keep the Direct3D 11 texture of a pbuffer that ANGLE allocated alive too, so
+                // that buffer handles to it stay valid.
+                let texture = match texture {
+                    Some(texture) => texture,
+                    None => match open_shared_texture(&self.d3d11_device, share_handle) {
+                        Ok((texture, _)) => texture,
+                        Err(error) => {
+                            egl.DestroySurface(self.egl_display, egl_surface);
+                            return Err(error);
+                        }
+                    },
+                };
+                let texture = Some(texture);
+
                 Ok(Direct3dSurface {
                     size: *size,
                     context_id: context.id,
@@ -1121,6 +1137,17 @@ impl AngleDevice {
         surface_texture: &SurfaceTexture,
     ) -> Option<glow::Texture> {
         surface_texture.angle().ok()?.gl_texture
+    }
+
+    /// Creates a buffer surface of the given context that renders into a Direct3D 11 texture.
+    pub fn import_buffer_handle(
+        &self,
+        context: &Context,
+        handle: &BufferHandle,
+    ) -> Result<OffscreenSurface, Error> {
+        let BufferHandle::D3DTexture(texture) = handle;
+        let (texture, size) = open_shared_texture(&self.d3d11_device, share_handle(texture)?)?;
+        unsafe { self.create_surface_from_texture(context, &size, texture) }
     }
 }
 

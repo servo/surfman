@@ -11,8 +11,8 @@ use crate::free_unix::surface::PbufferSurface;
 use crate::mesa_surfaceless::context::{NativeContext, SurfacelessMesaContext};
 use crate::mesa_surfaceless::surface::SurfacelessMesaSurfaceTexture;
 use crate::{
-    egl, Adapter, Context, EglContextDescriptor, OffscreenSurface, Surface, SurfaceTexture,
-    WindowSurface,
+    egl, Adapter, BufferHandle, Context, EglContextDescriptor, OffscreenSurface, Surface,
+    SurfaceTexture, WindowSurface,
 };
 use crate::{gl, ContextDescriptor};
 use crate::{ContextAttributes, Gl, SurfaceInfo};
@@ -494,6 +494,16 @@ impl SurfacelessMesaDevice {
     #[inline]
     pub fn surface_texture_object(&self, surface_texture: &SurfaceTexture) -> Option<Texture> {
         surface_texture.surfaceless_mesa().ok()?.0.texture_object
+    }
+
+    /// Creates a buffer surface that renders into the memory behind a native handle. There are no
+    /// native handles on this platform yet.
+    pub fn import_buffer_handle(
+        &self,
+        _: &Context,
+        handle: &BufferHandle,
+    ) -> Result<OffscreenSurface, Error> {
+        match *handle {}
     }
 }
 
