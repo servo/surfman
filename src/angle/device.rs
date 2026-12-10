@@ -1151,8 +1151,7 @@ impl AngleDevice {
             let mut texture_desc = mem::zeroed();
             texture.GetDesc(&mut texture_desc);
             let size = Size2D::new(texture_desc.Width as i32, texture_desc.Height as i32);
-            self.create_pbuffer_surface(context, &size, Some(texture))
-                .map(Into::into)
+            self.create_surface_from_texture(context, &size, texture)
         }
     }
 }
