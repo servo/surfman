@@ -112,7 +112,7 @@ impl NativeContext {
         unsafe {
             let cgl_context = CGLGetCurrentContext();
             if !cgl_context.is_null() {
-                Ok(NativeContext(cgl_context))
+                Ok(NativeContext(CGLRetainContext(cgl_context)))
             } else {
                 Err(Error::NoCurrentContext)
             }
