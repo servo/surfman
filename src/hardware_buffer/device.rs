@@ -107,6 +107,7 @@ impl HardwareBufferDevice {
             EglContextDescriptor::new(
                 self.egl_display,
                 attributes,
+                self.gl_api(),
                 &[
                     egl::COLOR_BUFFER_TYPE as EGLint,
                     egl::RGB_BUFFER as EGLint,

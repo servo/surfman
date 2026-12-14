@@ -73,6 +73,7 @@ jobs:
         run: |
           weston --no-config --socket=wl-test-env --backend=headless &
           WAYLAND_DISPLAY=wl-test-env xvfb-run cargo nextest run ${{ matrix.cargo-flags }} --features "${{ matrix.features }}" --target ${{ matrix.platform.target }}
+          SURFMAN_FORCE_GLES=1 WAYLAND_DISPLAY=wl-test-env xvfb-run cargo nextest run ${{ matrix.cargo-flags }} --features "${{ matrix.features }}" --target ${{ matrix.platform.target }}
       - name: Test
         if: ${{ matrix.platform.test && !startsWith(matrix.platform.os, 'ubuntu') }}
         timeout-minutes: 30 # https://github.com/servo/surfman/issues/329

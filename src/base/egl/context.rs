@@ -339,6 +339,7 @@ impl EglContextDescriptor {
     pub(crate) unsafe fn new(
         egl_display: EGLDisplay,
         attributes: &ContextAttributes,
+        gl_api: GLApi,
         extra_config_attributes: &[EGLint],
     ) -> Result<EglContextDescriptor, Error> {
         let flags = attributes.flags;
@@ -370,8 +371,8 @@ impl EglContextDescriptor {
             return Err(Error::UnsupportedGLProfile);
         }
 
-        // Android/OHOS does not support OpenGL compatibility profile at all
-        if cfg!(any(android_platform, ohos_platform)) && compatibility_profile {
+        // OpenGL ES has no profiles.
+        if gl_api == GLApi::GLES && compatibility_profile {
             return Err(Error::UnsupportedGLProfile);
         }
 
