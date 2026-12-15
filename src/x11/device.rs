@@ -94,6 +94,7 @@ impl X11Device {
             EglContextDescriptor::new(
                 self.native_connection.egl_display,
                 attributes,
+                self.gl_api(),
                 &[
                     egl::SURFACE_TYPE as EGLint,
                     egl::WINDOW_BIT as EGLint,

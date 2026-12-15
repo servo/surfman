@@ -247,6 +247,7 @@ impl AngleDevice {
             EglContextDescriptor::new(
                 self.egl_display,
                 attributes,
+                self.gl_api(),
                 &[
                     egl::BIND_TO_TEXTURE_RGBA as EGLint,
                     1 as EGLint,
