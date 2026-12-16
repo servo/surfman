@@ -143,7 +143,7 @@ impl X11Connection {
     /// Returns the OpenGL API flavor that this connection supports (OpenGL or OpenGL ES).
     #[inline]
     pub fn gl_api(&self) -> GLApi {
-        GLApi::GL
+        crate::free_unix::gl_api()
     }
 
     /// Returns an adapter on this system according to the provided preferences.

@@ -76,11 +76,7 @@ impl WaylandDevice {
     /// Returns the OpenGL API flavor that this device supports (OpenGL or OpenGL ES).
     #[inline]
     pub fn gl_api(&self) -> GLApi {
-        if std::env::var("SURFMAN_FORCE_GLES").is_ok() {
-            GLApi::GLES
-        } else {
-            GLApi::GL
-        }
+        crate::free_unix::gl_api()
     }
 
     /// Creates a context descriptor with the given attributes.
