@@ -44,7 +44,6 @@ winit = { version = "0.29.10", features = ["android-native-activity"] }
 serial_test = "3.1.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-cgl = "0.3.2"
 objc2 = "0.6.1"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -92,6 +91,13 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
 objc2-metal = { version = "0.3.2", default-features = false, features = [
     "std",
     "MTLDevice",
+] }
+objc2-open-gl = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-io-surface",
+    "CGLTypes",
+    "CGLCurrent",
+    "IOSurface",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "std",

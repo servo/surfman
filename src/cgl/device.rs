@@ -5,7 +5,6 @@ use crate::base::io_surface::device::Device as SystemDevice;
 use crate::base::io_surface::surface::Surface as SystemSurface;
 use crate::cgl::context::{CurrentContextGuard, NativeContext};
 use crate::cgl::error::ToWindowingApiError;
-use crate::cgl::ffi::{CGLReleaseContext, CGLRetainContext};
 use crate::cgl::surface::{
     surface_bind_to_gl_texture, CglBinding, CglSurface, CglSurfaceTexture, CglWindowSurface,
     IoSurfaceBuffer, NativeSurface,
@@ -18,40 +17,26 @@ use crate::{
     SurfaceAccess, SurfaceInfo, SurfaceTexture, WindowSurface, WindowingApiError,
 };
 use crate::{ContextAttributeFlags, ContextAttributes, ContextDescriptor, Error, GLApi, Gl};
-use cgl::{
-    kCGLPFAAllowOfflineRenderers, kCGLPFAAlphaSize, kCGLPFADepthSize, kCGLPFAOpenGLProfile,
-    kCGLPFAStencilSize, CGLChoosePixelFormat, CGLContextObj, CGLCreateContext,
-    CGLDescribePixelFormat, CGLError, CGLGetPixelFormat, CGLPixelFormatAttribute,
-    CGLRetainPixelFormat, CGLSetCurrentContext,
-};
 use euclid::default::Size2D;
 use glow::HasContext;
 use glow::Texture;
 use objc2_core_foundation::{CFBundle, CFRetained, CFString};
 use objc2_io_surface::IOSurfaceRef;
+use objc2_open_gl::{
+    CGLChoosePixelFormat, CGLContextObj, CGLCreateContext, CGLDescribePixelFormat, CGLError,
+    CGLGetPixelFormat, CGLOpenGLProfile, CGLPixelFormatAttribute, CGLReleaseContext,
+    CGLRetainContext, CGLRetainPixelFormat, CGLSetCurrentContext,
+};
 use raw_window_handle::WindowHandle;
 use std::marker::PhantomData;
+use std::mem;
 use std::os::raw::c_void;
+use std::ptr::{self, NonNull};
 use std::rc::Rc;
-use std::{mem, ptr};
 
 pub use crate::base::io_surface::device::NativeDevice;
 
 const SURFACE_GL_TEXTURE_TARGET: u32 = gl::TEXTURE_RECTANGLE;
-
-// No CGL error occurred.
-#[allow(non_upper_case_globals)]
-const kCGLNoError: CGLError = 0;
-
-// Choose a renderer compatible with GL 1.0.
-#[allow(non_upper_case_globals)]
-const kCGLOGLPVersion_Legacy: CGLPixelFormatAttribute = 0x1000;
-// Choose a renderer capable of GL3.2 or later.
-#[allow(non_upper_case_globals)]
-const kCGLOGLPVersion_3_2_Core: CGLPixelFormatAttribute = 0x3200;
-// Choose a renderer capable of GL4.1 or later.
-#[allow(non_upper_case_globals)]
-const kCGLOGLPVersion_GL4_Core: CGLPixelFormatAttribute = 0x4100;
 
 thread_local! {
     static OPENGL_FRAMEWORK: CFRetained<CFBundle> = {
@@ -103,11 +88,14 @@ impl CglDevice {
         };
 
         let profile = if attributes.version.major >= 4 {
-            kCGLOGLPVersion_GL4_Core
+            // Choose a renderer capable of GL4.1 or later.
+            CGLOpenGLProfile::CGLOGLPVersion_GL4_Core
         } else if attributes.version.major == 3 {
-            kCGLOGLPVersion_3_2_Core
+            // Choose a renderer capable of GL3.2 or later.
+            CGLOpenGLProfile::CGLOGLPVersion_3_2_Core
         } else {
-            kCGLOGLPVersion_Legacy
+            // Choose a renderer compatible with GL 1.0.
+            CGLOpenGLProfile::CGLOGLPVersion_Legacy
         };
 
         let flags = attributes.flags;
@@ -128,35 +116,36 @@ impl CglDevice {
         };
 
         let mut cgl_pixel_format_attributes = vec![
-            kCGLPFAOpenGLProfile,
-            profile,
-            kCGLPFAAlphaSize,
-            alpha_size,
-            kCGLPFADepthSize,
-            depth_size,
-            kCGLPFAStencilSize,
-            stencil_size,
+            CGLPixelFormatAttribute::CGLPFAOpenGLProfile,
+            CGLPixelFormatAttribute(profile.0),
+            CGLPixelFormatAttribute::CGLPFAAlphaSize,
+            CGLPixelFormatAttribute(alpha_size),
+            CGLPixelFormatAttribute::CGLPFADepthSize,
+            CGLPixelFormatAttribute(depth_size),
+            CGLPixelFormatAttribute::CGLPFAStencilSize,
+            CGLPixelFormatAttribute(stencil_size),
         ];
 
         // This means "opt into the integrated GPU".
         //
         // https://supermegaultragroovy.com/2016/12/10/auto-graphics-switching/
         if self.0.adapter.is_low_power {
-            cgl_pixel_format_attributes.push(kCGLPFAAllowOfflineRenderers);
+            cgl_pixel_format_attributes.push(CGLPixelFormatAttribute::CGLPFAAllowOfflineRenderers);
         }
 
-        cgl_pixel_format_attributes.extend_from_slice(&[0, 0]);
+        cgl_pixel_format_attributes
+            .extend_from_slice(&[CGLPixelFormatAttribute(0), CGLPixelFormatAttribute(0)]);
 
         unsafe {
             let (mut cgl_pixel_format, mut cgl_pixel_format_count) = (ptr::null_mut(), 0);
-            let err = CGLChoosePixelFormat(
-                cgl_pixel_format_attributes.as_ptr(),
-                &mut cgl_pixel_format,
-                &mut cgl_pixel_format_count,
+            let error = CGLChoosePixelFormat(
+                NonNull::from(cgl_pixel_format_attributes.as_mut_slice()).cast(),
+                NonNull::from(&mut cgl_pixel_format),
+                NonNull::from(&mut cgl_pixel_format_count),
             );
-            if err != kCGLNoError {
+            if error != CGLError::NoError {
                 return Err(Error::PixelFormatSelectionFailed(
-                    err.to_windowing_api_error(),
+                    error.to_windowing_api_error(),
                 ));
             }
             if cgl_pixel_format_count == 0 {
@@ -186,13 +175,13 @@ impl CglDevice {
         unsafe {
             // Create the CGL context.
             let mut cgl_context = ptr::null_mut();
-            let err = CGLCreateContext(
+            let error = CGLCreateContext(
                 descriptor.cgl()?.cgl_pixel_format,
                 share_with.map_or(ptr::null_mut(), |ctx| ctx.cgl_context),
-                &mut cgl_context,
+                NonNull::from(&mut cgl_context),
             );
-            if err != kCGLNoError {
-                return Err(Error::ContextCreationFailed(err.to_windowing_api_error()));
+            if error != CGLError::NoError {
+                return Err(Error::ContextCreationFailed(error.to_windowing_api_error()));
             }
             debug_assert_ne!(cgl_context, ptr::null_mut());
 
@@ -281,9 +270,9 @@ impl CglDevice {
     /// made current.
     pub fn make_no_context_current(&self) -> Result<(), Error> {
         unsafe {
-            let err = CGLSetCurrentContext(ptr::null_mut());
-            if err != kCGLNoError {
-                return Err(Error::MakeCurrentFailed(err.to_windowing_api_error()));
+            let error = CGLSetCurrentContext(ptr::null_mut());
+            if error != CGLError::NoError {
+                return Err(Error::MakeCurrentFailed(error.to_windowing_api_error()));
             }
             Ok(())
         }
@@ -418,10 +407,22 @@ impl CglDevice {
             .cgl()
             .expect("Passed incompatible context descriptor");
         unsafe {
-            let alpha_size = get_pixel_format_attribute(context_descriptor, kCGLPFAAlphaSize);
-            let depth_size = get_pixel_format_attribute(context_descriptor, kCGLPFADepthSize);
-            let stencil_size = get_pixel_format_attribute(context_descriptor, kCGLPFAStencilSize);
-            let gl_profile = get_pixel_format_attribute(context_descriptor, kCGLPFAOpenGLProfile);
+            let alpha_size = get_pixel_format_attribute(
+                context_descriptor,
+                CGLPixelFormatAttribute::CGLPFAAlphaSize,
+            );
+            let depth_size = get_pixel_format_attribute(
+                context_descriptor,
+                CGLPixelFormatAttribute::CGLPFADepthSize,
+            );
+            let stencil_size = get_pixel_format_attribute(
+                context_descriptor,
+                CGLPixelFormatAttribute::CGLPFAStencilSize,
+            );
+            let gl_profile = get_pixel_format_attribute(
+                context_descriptor,
+                CGLPixelFormatAttribute::CGLPFAOpenGLProfile,
+            );
 
             let mut attribute_flags = ContextAttributeFlags::empty();
             attribute_flags.set(ContextAttributeFlags::ALPHA, alpha_size != 0);
@@ -449,13 +450,13 @@ impl CglDevice {
             attribute: CGLPixelFormatAttribute,
         ) -> i32 {
             let mut value = 0;
-            let err = CGLDescribePixelFormat(
+            let error = CGLDescribePixelFormat(
                 context_descriptor.cgl_pixel_format,
                 0,
                 attribute,
-                &mut value,
+                NonNull::from(&mut value),
             );
-            debug_assert_eq!(err, kCGLNoError);
+            debug_assert_eq!(error, CGLError::NoError);
             value
         }
     }
@@ -905,9 +906,9 @@ impl CglDevice {
 
 fn make_cgl_context_current(cgl_context: CGLContextObj) -> Result<(), Error> {
     unsafe {
-        let err = CGLSetCurrentContext(cgl_context);
-        if err != kCGLNoError {
-            return Err(Error::MakeCurrentFailed(err.to_windowing_api_error()));
+        let error = CGLSetCurrentContext(cgl_context);
+        if error != CGLError::NoError {
+            return Err(Error::MakeCurrentFailed(error.to_windowing_api_error()));
         }
         Ok(())
     }

@@ -3,13 +3,13 @@
 use crate::base::io_surface::buffer::IoSurfaceBinding;
 use crate::base::io_surface::surface::Surface as SystemSurface;
 use crate::context::ContextID;
+use crate::gl::{BGRA, RGB, RGBA, TEXTURE_RECTANGLE, UNSIGNED_BYTE, UNSIGNED_INT_8_8_8_8_REV};
 use crate::renderbuffers::Renderbuffers;
-use crate::{gl, Error, OffscreenSurface, Surface, SurfaceID, SurfaceInfo, WindowSurface};
-use cgl::{kCGLNoError, CGLErrorString, CGLGetCurrentContext, CGLTexImageIOSurface2D, GLenum};
-use glow::Context as Gl;
+use crate::{Error, OffscreenSurface, Surface, SurfaceID, SurfaceInfo, WindowSurface};
 
-use glow::{HasContext, Texture};
+use glow::{Context as Gl, HasContext, Texture};
 use objc2_io_surface::IOSurfaceRef;
+use objc2_open_gl::{CGLError, CGLErrorString, CGLGetCurrentContext, CGLTexImageIOSurface2D};
 use std::ffi::CStr;
 use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
@@ -98,13 +98,6 @@ pub(crate) fn surface_bind_to_gl_texture(
     height: i32,
     has_alpha: bool,
 ) {
-    const BGRA: GLenum = 0x80E1;
-    const RGBA: GLenum = 0x1908;
-    const RGB: GLenum = 0x1907;
-    const TEXTURE_RECTANGLE_ARB: GLenum = 0x84F5;
-    const UNSIGNED_INT_8_8_8_8_REV: GLenum = 0x8367;
-    const UNSIGNED_BYTE: GLenum = 0x1401;
-
     // The IOSurfaces surfman creates are BGRA, those of other APIs can also be RGBA.
     let (format, type_) = if surface.pixel_format() == u32::from_be_bytes(*b"RGBA") {
         (RGBA, UNSIGNED_BYTE)
@@ -116,23 +109,19 @@ pub(crate) fn surface_bind_to_gl_texture(
         let context = CGLGetCurrentContext();
         let gl_error = CGLTexImageIOSurface2D(
             context,
-            TEXTURE_RECTANGLE_ARB,
-            if has_alpha {
-                RGBA as GLenum
-            } else {
-                RGB as GLenum
-            },
+            TEXTURE_RECTANGLE,
+            if has_alpha { RGBA } else { RGB },
             width,
             height,
             format,
             type_,
-            surface as *const IOSurfaceRef as cgl::IOSurfaceRef,
+            surface,
             0,
         );
 
-        if gl_error != kCGLNoError {
-            let error_msg = CStr::from_ptr(CGLErrorString(gl_error));
-            panic!("{}", error_msg.to_string_lossy());
+        if gl_error != CGLError::NoError {
+            let error_message = CStr::from_ptr(CGLErrorString(gl_error).as_ptr()).to_string_lossy();
+            panic!("{error_message}");
         }
     }
 }
@@ -170,14 +159,14 @@ impl CglBinding {
 
     pub(crate) fn bind_to_texture(&self, gl: &Rc<Gl>) {
         let size = self.system_surface.size;
-        unsafe { gl.bind_texture(gl::TEXTURE_RECTANGLE, self.texture_object) };
+        unsafe { gl.bind_texture(TEXTURE_RECTANGLE, self.texture_object) };
         surface_bind_to_gl_texture(
             &self.system_surface.io_surface,
             size.width,
             size.height,
             true,
         );
-        unsafe { gl.bind_texture(gl::TEXTURE_RECTANGLE, None) };
+        unsafe { gl.bind_texture(TEXTURE_RECTANGLE, None) };
     }
 
     pub(crate) fn info(&self) -> SurfaceInfo {
