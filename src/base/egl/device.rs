@@ -10,9 +10,11 @@ use std::os::raw::c_void;
 use std::ptr;
 use std::sync::LazyLock;
 #[cfg(target_os = "windows")]
-use winapi::shared::minwindef::HMODULE;
+use windows::core::{s, PCSTR};
 #[cfg(target_os = "windows")]
-use winapi::um::libloaderapi;
+use windows::Win32::Foundation::HMODULE;
+#[cfg(target_os = "windows")]
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 
 thread_local! {
     pub static EGL_FUNCTIONS: Egl = Egl::load_with(get_proc_address);
@@ -20,7 +22,7 @@ thread_local! {
 
 #[cfg(target_os = "windows")]
 static EGL_LIBRARY: LazyLock<EGLLibraryWrapper> = LazyLock::new(|| unsafe {
-    let module = libloaderapi::LoadLibraryA(c"libEGL.dll".as_ptr());
+    let module = LoadLibraryA(s!("libEGL.dll")).unwrap_or_default();
     EGLLibraryWrapper(module)
 });
 
@@ -84,7 +86,10 @@ fn get_proc_address(symbol_name: &str) -> *const c_void {
     unsafe {
         let symbol_name: CString = CString::new(symbol_name).unwrap();
         let symbol_ptr = symbol_name.as_ptr();
-        libloaderapi::GetProcAddress(EGL_LIBRARY.0, symbol_ptr).cast()
+        match GetProcAddress(EGL_LIBRARY.0, PCSTR(symbol_ptr.cast())) {
+            Some(function) => function as *const c_void,
+            None => ptr::null(),
+        }
     }
 }
 

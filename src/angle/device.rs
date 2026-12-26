@@ -35,20 +35,17 @@ use std::marker::PhantomData;
 use std::mem;
 use std::os::raw::c_void;
 use std::ptr;
-use winapi::shared::dxgi::IDXGIDevice;
-use winapi::shared::dxgi::IDXGIKeyedMutex;
-use winapi::shared::minwindef::UINT;
-use winapi::shared::windef::HWND;
-use winapi::shared::winerror::{self, S_OK};
-use winapi::um::d3d11;
-use winapi::um::d3d11::{D3D11CreateDevice, ID3D11Device, D3D11_SDK_VERSION};
-use winapi::um::d3dcommon::{
-    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_9_3,
+use windows::core::Interface;
+use windows::Win32::Foundation::{HMODULE, HWND, INVALID_HANDLE_VALUE};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
+    D3D_FEATURE_LEVEL_9_3,
 };
-use winapi::um::handleapi::INVALID_HANDLE_VALUE;
-use winapi::um::winbase::INFINITE;
-use winapi::Interface;
-use wio::com::ComPtr;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11Texture2D, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIKeyedMutex};
+use windows::Win32::System::Threading::INFINITE;
 
 const SURFACE_GL_TEXTURE_TARGET: u32 = gl::TEXTURE_2D;
 
@@ -57,14 +54,14 @@ const SURFACE_GL_TEXTURE_TARGET: u32 = gl::TEXTURE_2D;
 /// Devices contain most of the relevant surface management methods.
 pub struct AngleDevice {
     pub(crate) egl_display: EGLDisplay,
-    pub(crate) d3d11_device: ComPtr<ID3D11Device>,
+    pub(crate) d3d11_device: ID3D11Device,
     pub(crate) d3d_driver_type: D3D_DRIVER_TYPE,
     pub(crate) display_is_owned: bool,
 }
 
 pub(crate) enum VendorPreference {
-    Prefer(UINT),
-    Avoid(UINT),
+    Prefer(u32),
+    Avoid(u32),
 }
 
 /// Wraps a Direct3D 11 device and its associated EGL display.
@@ -73,7 +70,7 @@ pub struct NativeDevice {
     /// The ANGLE EGL display.
     pub egl_display: EGLDisplay,
     /// The Direct3D 11 device that the ANGLE EGL display was created with.
-    pub d3d11_device: *mut ID3D11Device,
+    pub d3d11_device: ID3D11Device,
     /// The Direct3D driver type that the device was created with.
     pub d3d_driver_type: D3D_DRIVER_TYPE,
 }
@@ -83,37 +80,35 @@ impl AngleDevice {
     pub(crate) fn new(adapter: &AngleAdapter) -> Result<AngleDevice, Error> {
         let d3d_driver_type = adapter.d3d_driver_type;
         unsafe {
-            let mut d3d11_device = ptr::null_mut();
-            let mut d3d11_feature_level = 0;
+            let mut d3d11_device = None;
+            let mut d3d11_feature_level = D3D_FEATURE_LEVEL::default();
             let d3d11_adapter = if d3d_driver_type == D3D_DRIVER_TYPE_WARP {
-                ptr::null_mut()
+                None
             } else {
-                adapter.dxgi_adapter.as_raw()
+                Some(&adapter.dxgi_adapter)
             };
             let result = D3D11CreateDevice(
                 d3d11_adapter,
                 d3d_driver_type,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-                0,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                None,
                 D3D11_SDK_VERSION,
-                &mut d3d11_device,
-                &mut d3d11_feature_level,
-                ptr::null_mut(),
+                Some(&mut d3d11_device),
+                Some(&mut d3d11_feature_level),
+                None,
             );
-            if !winerror::SUCCEEDED(result) {
+            let Some(d3d11_device) = result.ok().and(d3d11_device) else {
                 return Err(Error::DeviceOpenFailed);
-            }
-            debug_assert!(d3d11_feature_level >= D3D_FEATURE_LEVEL_9_3);
-            let d3d11_device = ComPtr::from_raw(d3d11_device);
+            };
+            debug_assert!(d3d11_feature_level.0 >= D3D_FEATURE_LEVEL_9_3.0);
 
             let eglCreateDeviceANGLE = EGL_EXTENSION_FUNCTIONS
                 .CreateDeviceANGLE
                 .expect("Where's the `EGL_ANGLE_device_creation` extension?");
             let egl_device = eglCreateDeviceANGLE(
                 EGL_D3D11_DEVICE_ANGLE as EGLint,
-                d3d11_device.as_raw() as *mut c_void,
+                d3d11_device.as_raw(),
                 ptr::null_mut(),
             );
             assert_ne!(egl_device, EGL_NO_DEVICE_EXT);
@@ -143,15 +138,12 @@ impl AngleDevice {
     }
 
     pub(crate) fn from_native_device(native_device: NativeDevice) -> Result<AngleDevice, Error> {
-        unsafe {
-            (*native_device.d3d11_device).AddRef();
-            Ok(AngleDevice {
-                egl_display: native_device.egl_display,
-                d3d11_device: ComPtr::from_raw(native_device.d3d11_device),
-                d3d_driver_type: native_device.d3d_driver_type,
-                display_is_owned: false,
-            })
-        }
+        Ok(AngleDevice {
+            egl_display: native_device.egl_display,
+            d3d11_device: native_device.d3d11_device,
+            d3d_driver_type: native_device.d3d_driver_type,
+            display_is_owned: false,
+        })
     }
 
     #[allow(non_snake_case)]
@@ -180,41 +172,29 @@ impl AngleDevice {
         if result == egl::FALSE {
             return Err(Error::DeviceOpenFailed);
         }
-        let d3d11_device = device as *mut ID3D11Device;
+        let d3d11_device = device as *mut c_void;
+        let d3d11_device = unsafe { ID3D11Device::from_raw_borrowed(&d3d11_device) }
+            .ok_or(Error::DeviceOpenFailed)?
+            .clone();
 
-        unsafe {
-            (*d3d11_device).AddRef();
-            Ok(AngleDevice {
-                egl_display: egl_display,
-                d3d11_device: ComPtr::from_raw(d3d11_device),
-                d3d_driver_type: D3D_DRIVER_TYPE_UNKNOWN,
-                display_is_owned: false,
-            })
-        }
+        Ok(AngleDevice {
+            egl_display: egl_display,
+            d3d11_device,
+            d3d_driver_type: D3D_DRIVER_TYPE_UNKNOWN,
+            display_is_owned: false,
+        })
     }
 
     /// Returns the adapter that this device was created with.
     pub fn adapter(&self) -> Adapter {
-        unsafe {
-            let mut dxgi_device: *mut IDXGIDevice = ptr::null_mut();
-            let result = (*self.d3d11_device).QueryInterface(
-                &IDXGIDevice::uuidof(),
-                &mut dxgi_device as *mut *mut IDXGIDevice as *mut *mut c_void,
-            );
-            assert!(winerror::SUCCEEDED(result));
-            let dxgi_device = ComPtr::from_raw(dxgi_device);
+        let dxgi_device: IDXGIDevice = self.d3d11_device.cast().unwrap();
+        let dxgi_adapter = unsafe { dxgi_device.GetAdapter() }.unwrap();
 
-            let mut dxgi_adapter = ptr::null_mut();
-            let result = (*dxgi_device).GetAdapter(&mut dxgi_adapter);
-            assert!(winerror::SUCCEEDED(result));
-            let dxgi_adapter = ComPtr::from_raw(dxgi_adapter);
-
-            AngleAdapter {
-                dxgi_adapter,
-                d3d_driver_type: self.d3d_driver_type,
-            }
-            .into()
+        AngleAdapter {
+            dxgi_adapter,
+            d3d_driver_type: self.d3d_driver_type,
         }
+        .into()
     }
 
     /// Returns the underlying native device type.
@@ -224,7 +204,7 @@ impl AngleDevice {
     pub fn native_device(&self) -> NativeDevice {
         NativeDevice {
             egl_display: self.egl_display,
-            d3d11_device: self.d3d11_device.clone().into_raw(),
+            d3d11_device: self.d3d11_device.clone(),
             d3d_driver_type: self.d3d_driver_type,
         }
     }
@@ -510,10 +490,7 @@ impl AngleDevice {
         let is_current = self.context_is_current(context);
 
         if let Some(Synchronization::KeyedMutex(keyed_mutex)) = surface.synchronization() {
-            unsafe {
-                let result = keyed_mutex.AcquireSync(0, INFINITE);
-                assert_eq!(result, S_OK);
-            }
+            unsafe { keyed_mutex.AcquireSync(0, INFINITE) }.unwrap();
         }
 
         context.framebuffer = Framebuffer::Surface(surface);
@@ -550,10 +527,7 @@ impl AngleDevice {
         };
 
         if let Some(Synchronization::KeyedMutex(keyed_mutex)) = surface.synchronization() {
-            unsafe {
-                let result = keyed_mutex.ReleaseSync(0);
-                assert_eq!(result, S_OK);
-            }
+            unsafe { keyed_mutex.ReleaseSync(0) }.unwrap();
         }
 
         Ok(Some(surface.into()))
@@ -642,7 +616,7 @@ impl AngleDevice {
         let RawWindowHandle::Win32(handle) = window_handle.as_raw() else {
             return Err(Error::IncompatibleSurfaceType);
         };
-        self.create_hwnd_surface(context, handle.hwnd.get() as HWND)
+        self.create_hwnd_surface(context, HWND(handle.hwnd.get() as *mut c_void))
     }
 
     /// See [`crate::Device::create_offscreen_surface`].
@@ -661,7 +635,7 @@ impl AngleDevice {
         &self,
         context: &Context,
         size: &Size2D<i32>,
-        texture: Option<ComPtr<d3d11::ID3D11Texture2D>>,
+        texture: Option<ID3D11Texture2D>,
     ) -> Result<Direct3dSurface, Error> {
         let context_descriptor = self.context_descriptor(context);
         let context_descriptor = context_descriptor.egl()?.clone();
@@ -713,24 +687,23 @@ impl AngleDevice {
                     self.egl_display,
                     egl_surface,
                     EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE as EGLint,
-                    &mut share_handle,
+                    &mut share_handle.0,
                 );
                 assert_ne!(result, egl::FALSE);
                 assert_ne!(share_handle, INVALID_HANDLE_VALUE);
 
                 // `mozangle` builds ANGLE with keyed mutexes for sharing. Use the
                 // `EGL_ANGLE_keyed_mutex` extension to fetch the keyed mutex so we can grab it.
-                let mut keyed_mutex: *mut IDXGIKeyedMutex = ptr::null_mut();
+                let mut keyed_mutex: *mut c_void = ptr::null_mut();
                 let result = eglQuerySurfacePointerANGLE(
                     self.egl_display,
                     egl_surface,
                     EGL_DXGI_KEYED_MUTEX_ANGLE as EGLint,
-                    &mut keyed_mutex as *mut *mut IDXGIKeyedMutex as *mut *mut c_void,
+                    &mut keyed_mutex,
                 );
                 let synchronization = if result != egl::FALSE && !keyed_mutex.is_null() {
-                    let keyed_mutex = ComPtr::from_raw(keyed_mutex);
-                    keyed_mutex.AddRef();
-                    Synchronization::KeyedMutex(keyed_mutex)
+                    let keyed_mutex = IDXGIKeyedMutex::from_raw_borrowed(&keyed_mutex).cloned();
+                    Synchronization::KeyedMutex(keyed_mutex.unwrap())
                 } else if texture.is_none() {
                     Synchronization::GLFinish
                 } else {
@@ -772,7 +745,7 @@ impl AngleDevice {
         &self,
         context: &Context,
         size: &Size2D<i32>,
-        texture: ComPtr<d3d11::ID3D11Texture2D>,
+        texture: ID3D11Texture2D,
     ) -> Result<OffscreenSurface, Error> {
         self.create_pbuffer_surface(context, size, Some(texture))
             .map(OffscreenSurface::from)
@@ -789,7 +762,7 @@ impl AngleDevice {
                 let egl_surface = egl.CreateWindowSurface(
                     self.egl_display,
                     egl_config,
-                    window as EGLNativeWindowType,
+                    window.0 as EGLNativeWindowType,
                     attributes.as_ptr(),
                 );
                 assert_ne!(egl_surface, egl::NO_SURFACE);
@@ -864,7 +837,7 @@ impl AngleDevice {
                 egl.CreatePbufferFromClientBuffer(
                     self.egl_display,
                     EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE,
-                    share_handle,
+                    share_handle.0,
                     local_egl_config,
                     pbuffer_attributes.as_ptr(),
                 )
@@ -877,21 +850,21 @@ impl AngleDevice {
                 ));
             }
 
-            let mut local_keyed_mutex: *mut IDXGIKeyedMutex = ptr::null_mut();
+            let mut local_keyed_mutex: *mut c_void = ptr::null_mut();
             let eglQuerySurfacePointerANGLE =
                 EGL_EXTENSION_FUNCTIONS.QuerySurfacePointerANGLE.unwrap();
             let result = eglQuerySurfacePointerANGLE(
                 self.egl_display,
                 local_egl_surface,
                 EGL_DXGI_KEYED_MUTEX_ANGLE as EGLint,
-                &mut local_keyed_mutex as *mut *mut IDXGIKeyedMutex as *mut *mut c_void,
+                &mut local_keyed_mutex,
             );
             let local_keyed_mutex = if result != egl::FALSE && !local_keyed_mutex.is_null() {
-                let local_keyed_mutex = unsafe { ComPtr::from_raw(local_keyed_mutex) };
-                unsafe { local_keyed_mutex.AddRef() };
+                let local_keyed_mutex =
+                    unsafe { IDXGIKeyedMutex::from_raw_borrowed(&local_keyed_mutex) }.cloned();
+                let local_keyed_mutex = local_keyed_mutex.unwrap();
 
-                let result = unsafe { local_keyed_mutex.AcquireSync(0, INFINITE) };
-                assert_eq!(result, S_OK);
+                unsafe { local_keyed_mutex.AcquireSync(0, INFINITE) }.unwrap();
 
                 Some(local_keyed_mutex)
             } else {
@@ -911,7 +884,7 @@ impl AngleDevice {
         context: &Context,
         surface: Direct3dSurface,
         local_egl_surface: EGLSurface,
-        local_keyed_mutex: Option<ComPtr<IDXGIKeyedMutex>>,
+        local_keyed_mutex: Option<IDXGIKeyedMutex>,
     ) -> Result<SurfaceTexture, (Error, OffscreenSurface)> {
         let context = match context.angle() {
             Ok(context) => context,
@@ -965,7 +938,7 @@ impl AngleDevice {
         &self,
         context: &mut Context,
         size: &Size2D<i32>,
-        texture: ComPtr<d3d11::ID3D11Texture2D>,
+        texture: ID3D11Texture2D,
     ) -> Result<SurfaceTexture, Error> {
         let surface = self.create_pbuffer_surface(context, size, Some(texture))?;
         let local_egl_surface = surface.angle()?.egl_surface;
@@ -1024,7 +997,7 @@ impl AngleDevice {
         context_id: ContextID,
         surface_context_id: ContextID,
         egl_surface: &mut EGLSurface,
-        texture: Option<&mut Option<ComPtr<d3d11::ID3D11Texture2D>>>,
+        texture: Option<&mut Option<ID3D11Texture2D>>,
     ) -> Result<(), Error> {
         if context_id != surface_context_id {
             return Err(Error::IncompatibleSurface);
@@ -1072,8 +1045,7 @@ impl AngleDevice {
         }
 
         if let Some(ref local_keyed_mutex) = surface_texture.local_keyed_mutex {
-            let result = unsafe { local_keyed_mutex.ReleaseSync(0) };
-            assert_eq!(result, S_OK);
+            unsafe { local_keyed_mutex.ReleaseSync(0) }.unwrap();
         }
 
         EGL_FUNCTIONS.with(|egl| unsafe {

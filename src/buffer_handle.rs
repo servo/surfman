@@ -8,9 +8,7 @@ use objc2_core_foundation::CFRetained;
 #[cfg(macos_platform)]
 use objc2_io_surface::IOSurfaceRef;
 #[cfg(windows_platform)]
-use winapi::um::d3d11::ID3D11Texture2D;
-#[cfg(windows_platform)]
-use wio::com::ComPtr;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 /// A native handle to the memory of a buffer surface.
 ///
@@ -27,7 +25,7 @@ pub enum BufferHandle {
     /// A Direct3D 11 texture, which other Direct3D 11 devices open through its DXGI share handle
     /// (`IDXGIResource::GetSharedHandle`). Holding it keeps the texture alive.
     #[cfg(windows_platform)]
-    D3DTexture(ComPtr<ID3D11Texture2D>),
+    D3DTexture(ID3D11Texture2D),
     /// An Android `AHardwareBuffer` or an OpenHarmony `OH_NativeBuffer`.
     #[cfg(any(android_platform, ohos_platform))]
     HardwareBuffer(NativeHardwareBuffer),

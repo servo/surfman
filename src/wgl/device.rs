@@ -33,30 +33,30 @@ use std::os::raw::{c_int, c_void};
 use std::ptr;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
-use winapi::shared::dxgi::{IDXGIAdapter, IDXGIDevice};
-use winapi::shared::dxgiformat::DXGI_FORMAT_R8G8B8A8_UNORM;
-use winapi::shared::dxgitype::DXGI_SAMPLE_DESC;
-use winapi::shared::minwindef::{self, FALSE, UINT};
-use winapi::shared::ntdef::HANDLE;
-use winapi::shared::windef::{HBRUSH, HDC, HWND};
-use winapi::shared::winerror;
-use winapi::shared::winerror::S_OK;
-use winapi::um::d3d11::{
+use windows::core::{s, Interface, PCSTR};
+use windows::Win32::Foundation::{
+    HANDLE, HMODULE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_FLAG,
+    D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT,
 };
-use winapi::um::d3dcommon::D3D_DRIVER_TYPE_HARDWARE;
-use winapi::um::handleapi::INVALID_HANDLE_VALUE;
-use winapi::um::libloaderapi;
-use winapi::um::wingdi::{self, PIXELFORMATDESCRIPTOR};
-use winapi::um::wingdi::{
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
+use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC, COLOR_BACKGROUND, HBRUSH, HDC};
+use windows::Win32::Graphics::OpenGL::{
     wglDeleteContext, wglGetCurrentContext, wglGetCurrentDC, wglGetProcAddress, wglMakeCurrent,
+    DescribePixelFormat, GetPixelFormat, SetPixelFormat, HGLRC, PIXELFORMATDESCRIPTOR,
 };
-use winapi::um::winuser::{self, COLOR_BACKGROUND, CS_OWNDC, MSG, WM_CLOSE};
-use winapi::um::winuser::{WNDCLASSA, WS_OVERLAPPEDWINDOW};
-use winapi::Interface;
-use wio::com::ComPtr;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExA, DefWindowProcA, DispatchMessageA, GetClassInfoA, GetMessageA, GetWindowRect,
+    PostMessageA, RegisterClassA, TranslateMessage, CS_OWNDC, MSG, WINDOW_EX_STYLE, WM_CLOSE,
+    WNDCLASSA, WS_OVERLAPPEDWINDOW,
+};
 
 type GLenum = c_uint;
 type GLint = c_int;
@@ -84,7 +84,7 @@ const WGL_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB: GLenum = 0x00000002;
 
 pub(crate) const HIDDEN_WINDOW_SIZE: c_int = 16;
 
-const INTEL_PCI_ID: UINT = 0x8086;
+const INTEL_PCI_ID: u32 = 0x8086;
 
 struct SendableHWND(HWND);
 
@@ -96,8 +96,8 @@ unsafe impl Send for SendableHWND {}
 #[allow(dead_code)]
 pub struct WglDevice {
     pub(crate) adapter: WglAdapter,
-    pub(crate) d3d11_device: ComPtr<ID3D11Device>,
-    pub(crate) d3d11_device_context: ComPtr<ID3D11DeviceContext>,
+    pub(crate) d3d11_device: ID3D11Device,
+    pub(crate) d3d11_device_context: ID3D11DeviceContext,
     pub(crate) gl_dx_interop_device: HANDLE,
     pub(crate) hidden_window: HiddenWindow,
 }
@@ -106,7 +106,7 @@ pub struct WglDevice {
 #[derive(Clone)]
 pub struct NativeDevice {
     /// The Direct3D 11 device.
-    pub d3d11_device: *mut ID3D11Device,
+    pub d3d11_device: ID3D11Device,
 
     /// The corresponding GL/DX interop device.
     ///
@@ -122,7 +122,7 @@ impl Drop for WglDevice {
             .as_ref()
             .unwrap();
         unsafe {
-            (dx_interop_functions.DXCloseDeviceNV)(self.gl_dx_interop_device);
+            let _ = (dx_interop_functions.DXCloseDeviceNV)(self.gl_dx_interop_device);
         }
     }
 }
@@ -137,30 +137,27 @@ impl WglDevice {
         };
 
         unsafe {
-            let mut d3d11_device = ptr::null_mut();
-            let mut d3d11_feature_level = 0;
-            let mut d3d11_device_context = ptr::null_mut();
+            let mut d3d11_device = None;
+            let mut d3d11_device_context = None;
             let result = D3D11CreateDevice(
-                ptr::null_mut(),
+                None,
                 D3D_DRIVER_TYPE_HARDWARE,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-                0,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                None,
                 D3D11_SDK_VERSION,
-                &mut d3d11_device,
-                &mut d3d11_feature_level,
-                &mut d3d11_device_context,
+                Some(&mut d3d11_device),
+                None,
+                Some(&mut d3d11_device_context),
             );
-            if !winerror::SUCCEEDED(result) {
+            let (Ok(()), Some(d3d11_device), Some(d3d11_device_context)) =
+                (result, d3d11_device, d3d11_device_context)
+            else {
                 return Err(Error::DeviceOpenFailed);
-            }
-            let d3d11_device = ComPtr::from_raw(d3d11_device);
-            let d3d11_device_context = ComPtr::from_raw(d3d11_device_context);
+            };
 
-            let gl_dx_interop_device =
-                (dx_interop_functions.DXOpenDeviceNV)(d3d11_device.as_raw() as *mut c_void);
-            assert!(!gl_dx_interop_device.is_null());
+            let gl_dx_interop_device = (dx_interop_functions.DXOpenDeviceNV)(d3d11_device.as_raw());
+            assert!(!gl_dx_interop_device.is_invalid());
 
             let hidden_window = HiddenWindow::new();
 
@@ -176,25 +173,17 @@ impl WglDevice {
 
     pub(crate) fn from_native_device(native_device: NativeDevice) -> Result<WglDevice, Error> {
         unsafe {
-            (*native_device.d3d11_device).AddRef();
-            let d3d11_device = ComPtr::from_raw(native_device.d3d11_device);
-            let dxgi_device: ComPtr<IDXGIDevice> = d3d11_device.cast().unwrap();
+            let d3d11_device = native_device.d3d11_device;
+            let dxgi_device: IDXGIDevice = d3d11_device.cast().unwrap();
 
             // Fetch the DXGI adapter.
-            let mut dxgi_adapter = ptr::null_mut();
-            let result = dxgi_device.GetAdapter(&mut dxgi_adapter);
-            assert_eq!(result, S_OK);
-            assert!(!dxgi_adapter.is_null());
-            let dxgi_adapter = ComPtr::from_raw(dxgi_adapter);
+            let dxgi_adapter = dxgi_device.GetAdapter().unwrap();
 
             // Turn that DXGI adapter into a `surfman` adapter.
             let adapter = Adapter::from_dxgi_adapter(&dxgi_adapter);
 
             // Fetch the device context.
-            let mut d3d11_device_context = ptr::null_mut();
-            d3d11_device.GetImmediateContext(&mut d3d11_device_context);
-            assert!(!d3d11_device_context.is_null());
-            let d3d11_device_context = ComPtr::from_raw(d3d11_device_context);
+            let d3d11_device_context = d3d11_device.GetImmediateContext().unwrap();
 
             let gl_dx_interop_device = native_device.gl_dx_interop_device;
             let hidden_window = HiddenWindow::new();
@@ -214,13 +203,9 @@ impl WglDevice {
     /// The reference count on the D3D 11 device is increased before returning.
     #[inline]
     pub fn native_device(&self) -> NativeDevice {
-        unsafe {
-            let d3d11_device = self.d3d11_device.as_raw();
-            (*d3d11_device).AddRef();
-            NativeDevice {
-                d3d11_device,
-                gl_dx_interop_device: self.gl_dx_interop_device,
-            }
+        NativeDevice {
+            d3d11_device: self.d3d11_device.clone(),
+            gl_dx_interop_device: self.gl_dx_interop_device,
         }
     }
 
@@ -300,7 +285,7 @@ impl WglDevice {
                 &mut pixel_format,
                 &mut pixel_format_count,
             );
-            if ok == FALSE {
+            if !ok.as_bool() {
                 return Err(Error::PixelFormatSelectionFailed(WindowingApiError::Failed));
             }
             if pixel_format_count == 0 {
@@ -363,17 +348,17 @@ impl WglDevice {
                 ];
                 glrc = wglCreateContextAttribsARB(
                     dc,
-                    share_with.map_or(ptr::null_mut(), |ctx| ctx.glrc),
+                    share_with.map_or(HGLRC::default(), |ctx| ctx.glrc),
                     wgl_attributes.as_ptr(),
                 );
-                if glrc.is_null() {
+                if glrc.is_invalid() {
                     return Err(Error::ContextCreationFailed(WindowingApiError::Failed));
                 }
 
                 // Temporarily make the context current.
                 let _guard = CurrentContextGuard::new();
-                if wglMakeCurrent(dc, glrc) == FALSE {
-                    wglDeleteContext(glrc);
+                if wglMakeCurrent(dc, glrc).is_err() {
+                    let _ = wglDeleteContext(glrc);
                     return Err(Error::MakeCurrentFailed(WindowingApiError::Failed));
                 }
 
@@ -413,11 +398,10 @@ impl WglDevice {
             let dc = hidden_window_dc.dc;
             // `wglMakeCurrent` needs the DC to have the context's pixel format.
             if wglGetCurrentContext() == native_context.0 {
-                set_dc_pixel_format(dc, wingdi::GetPixelFormat(wglGetCurrentDC()));
+                set_dc_pixel_format(dc, GetPixelFormat(wglGetCurrentDC()));
             }
             let _guard = CurrentContextGuard::new();
-            let ok = wglMakeCurrent(dc, native_context.0);
-            assert_ne!(ok, FALSE);
+            wglMakeCurrent(dc, native_context.0).unwrap();
             Gl::from_loader_function(get_proc_address)
         };
 
@@ -448,15 +432,15 @@ impl WglDevice {
 
         unsafe {
             if wglGetCurrentContext() == context.glrc {
-                wglMakeCurrent(ptr::null_mut(), ptr::null_mut());
+                let _ = wglMakeCurrent(HDC::default(), HGLRC::default());
             }
 
             if context.status == ContextStatus::Owned {
-                wglDeleteContext(context.glrc);
+                let _ = wglDeleteContext(context.glrc);
             }
         }
 
-        context.glrc = ptr::null_mut();
+        context.glrc = HGLRC::default();
         context.status = ContextStatus::Destroyed;
         Ok(())
     }
@@ -466,7 +450,7 @@ impl WglDevice {
         let concrete_context = context.wgl().expect("Passed incorrect context type");
         unsafe {
             let dc_guard = self.get_context_dc(concrete_context);
-            let pixel_format = wingdi::GetPixelFormat(dc_guard.dc);
+            let pixel_format = GetPixelFormat(dc_guard.dc);
 
             let _guard = self.temporarily_make_context_current(context);
             let gl_version = GLVersion::current(&concrete_context.gl);
@@ -513,11 +497,11 @@ impl WglDevice {
                 dc_guard.dc,
                 context_descriptor.pixel_format,
                 0,
-                attrib_name_i_list.len() as UINT,
+                attrib_name_i_list.len() as u32,
                 attrib_name_i_list.as_ptr(),
                 attrib_value_i_list.as_mut_ptr(),
             );
-            assert_ne!(ok, FALSE);
+            assert!(ok.as_bool());
             let (alpha_bits, depth_bits, stencil_bits) = (
                 attrib_value_i_list[0],
                 attrib_value_i_list[1],
@@ -567,7 +551,7 @@ impl WglDevice {
         unsafe {
             let dc_guard = self.get_context_dc(context);
             let ok = wglMakeCurrent(dc_guard.dc, context.glrc);
-            if ok != FALSE {
+            if ok.is_ok() {
                 Ok(())
             } else {
                 Err(Error::MakeCurrentFailed(WindowingApiError::Failed))
@@ -590,8 +574,8 @@ impl WglDevice {
     #[inline]
     pub fn make_no_context_current(&self) -> Result<(), Error> {
         unsafe {
-            let ok = wglMakeCurrent(ptr::null_mut(), ptr::null_mut());
-            if ok != FALSE {
+            let ok = wglMakeCurrent(HDC::default(), HGLRC::default());
+            if ok.is_ok() {
                 Ok(())
             } else {
                 Err(Error::MakeCurrentFailed(WindowingApiError::Failed))
@@ -713,7 +697,7 @@ impl WglDevice {
                 context.hidden_window.as_ref().unwrap().get_dc()
             }
             Framebuffer::Surface(WglSurface::Window(surface)) => {
-                let dc = unsafe { winuser::GetDC(surface.window) };
+                let dc = unsafe { GetDC(Some(surface.window)) };
                 DCGuard::new(dc, Some(surface.window))
             }
             Framebuffer::External(()) | Framebuffer::None => {
@@ -762,7 +746,7 @@ impl WglDevice {
         let RawWindowHandle::Win32(handle) = window_handle.as_raw() else {
             return Err(Error::IncompatibleSurfaceType);
         };
-        self.create_widget_surface(context, handle.hwnd.get() as HWND)
+        self.create_widget_surface(context, HWND(handle.hwnd.get() as *mut c_void))
     }
 
     /// See [`crate::Device::create_offscreen_surface`].
@@ -789,8 +773,8 @@ impl WglDevice {
 
             // Create the Direct3D 11 texture.
             let d3d11_texture2d_desc = D3D11_TEXTURE2D_DESC {
-                Width: size.width as UINT,
-                Height: size.height as UINT,
+                Width: size.width as u32,
+                Height: size.height as u32,
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -799,21 +783,19 @@ impl WglDevice {
                     Quality: 0,
                 },
                 Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET,
+                BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
                 CPUAccessFlags: 0,
-                MiscFlags: D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
+                MiscFlags: D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.0 as u32,
             };
-            let mut d3d11_texture = ptr::null_mut();
+            let mut d3d11_texture = None;
             let result = self.d3d11_device.CreateTexture2D(
                 &d3d11_texture2d_desc,
-                ptr::null(),
-                &mut d3d11_texture,
+                None,
+                Some(&mut d3d11_texture),
             );
-            if !winerror::SUCCEEDED(result) {
+            let Some(d3d11_texture) = result.ok().and(d3d11_texture) else {
                 return Err(Error::SurfaceCreationFailed(WindowingApiError::Failed));
-            }
-            assert!(!d3d11_texture.is_null());
-            let d3d11_texture = ComPtr::from_raw(d3d11_texture);
+            };
 
             self.create_surface_from_texture(context, size, d3d11_texture)
                 .map(Into::into)
@@ -826,7 +808,7 @@ impl WglDevice {
         &self,
         context: &Context,
         size: &Size2D<i32>,
-        d3d11_texture: ComPtr<ID3D11Texture2D>,
+        d3d11_texture: ID3D11Texture2D,
     ) -> Result<Direct3dSurface, Error> {
         let dx_interop_functions = WGL_EXTENSION_FUNCTIONS
             .dx_interop_functions
@@ -839,10 +821,10 @@ impl WglDevice {
         unsafe {
             // Tell GL about the share handle.
             let ok = (dx_interop_functions.DXSetResourceShareHandleNV)(
-                d3d11_texture.as_raw() as *mut c_void,
+                d3d11_texture.as_raw(),
                 dxgi_share_handle,
             );
-            assert_ne!(ok, FALSE);
+            assert!(ok.as_bool());
 
             // Make our texture object on the GL side.
             let concrete_context = context.wgl()?;
@@ -851,13 +833,13 @@ impl WglDevice {
             // Bind the GL texture to the D3D11 texture.
             let gl_dx_interop_object = (dx_interop_functions.DXRegisterObjectNV)(
                 self.gl_dx_interop_device,
-                d3d11_texture.as_raw() as *mut c_void,
+                d3d11_texture.as_raw(),
                 gl_texture.0.get(),
                 gl::TEXTURE_2D,
                 WGL_ACCESS_READ_WRITE_NV,
             );
             // Per the spec, and unlike other HANDLEs, null indicates an error.
-            if gl_dx_interop_object.is_null() {
+            if gl_dx_interop_object.0.is_null() {
                 let msg = std::io::Error::last_os_error(); // Equivalent to GetLastError().
                 error!(
                     "Unable to share surface between OpenGL and DirectX. OS error '{}'.",
@@ -912,17 +894,16 @@ impl WglDevice {
         let context = context.wgl()?;
         unsafe {
             // Get the bounds of the native HWND.
-            let mut widget_rect = mem::zeroed();
-            let ok = winuser::GetWindowRect(window_handle, &mut widget_rect);
-            if ok == FALSE {
+            let mut widget_rect = RECT::default();
+            if GetWindowRect(window_handle, &mut widget_rect).is_err() {
                 return Err(Error::InvalidWindow);
             }
 
             // Set its pixel format.
             {
                 let context_dc_guard = self.get_context_dc(context);
-                let pixel_format = wingdi::GetPixelFormat(context_dc_guard.dc);
-                let window_dc = winuser::GetDC(window_handle);
+                let pixel_format = GetPixelFormat(context_dc_guard.dc);
+                let window_dc = GetDC(Some(window_handle));
                 set_dc_pixel_format(window_dc, pixel_format);
             }
 
@@ -996,7 +977,7 @@ impl WglDevice {
                 binding.gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
         binding.gl_dx_interop_object = INVALID_HANDLE_VALUE;
 
         binding.destroyed = true;
@@ -1041,31 +1022,26 @@ impl WglDevice {
         };
 
         // Create a new texture wrapping the shared handle.
-        let mut local_d3d11_texture = ptr::null_mut();
+        let mut local_d3d11_texture: Option<ID3D11Texture2D> = None;
         let result = unsafe {
-            self.d3d11_device.OpenSharedResource(
-                dxgi_share_handle,
-                &ID3D11Texture2D::uuidof(),
-                &mut local_d3d11_texture,
-            )
+            self.d3d11_device
+                .OpenSharedResource(dxgi_share_handle, &mut local_d3d11_texture)
         };
-        if !winerror::SUCCEEDED(result) || local_d3d11_texture.is_null() {
+        let Some(local_d3d11_texture) = result.ok().and(local_d3d11_texture) else {
             return Err((
                 Error::SurfaceImportFailed(WindowingApiError::Failed),
                 surface.into(),
             ));
-        }
-        let local_d3d11_texture =
-            unsafe { ComPtr::from_raw(local_d3d11_texture as *mut ID3D11Texture2D) };
+        };
 
         // Make GL aware of the connection between the share handle and the texture.
         let ok = unsafe {
             (dx_interop_functions.DXSetResourceShareHandleNV)(
-                local_d3d11_texture.as_raw() as *mut c_void,
+                local_d3d11_texture.as_raw(),
                 dxgi_share_handle,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
 
         // Create a GL texture.
         let gl_texture = unsafe { context.gl.create_texture() }.unwrap();
@@ -1074,7 +1050,7 @@ impl WglDevice {
         let mut local_gl_dx_interop_object = unsafe {
             (dx_interop_functions.DXRegisterObjectNV)(
                 self.gl_dx_interop_device,
-                local_d3d11_texture.as_raw() as *mut c_void,
+                local_d3d11_texture.as_raw(),
                 gl_texture.0.get(),
                 gl::TEXTURE_2D,
                 WGL_ACCESS_READ_ONLY_NV,
@@ -1089,7 +1065,7 @@ impl WglDevice {
                 &mut local_gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
 
         // Initialize the texture, for convenience.
         // FIXME(pcwalton): We should probably reset the bound texture after this.
@@ -1156,7 +1132,7 @@ impl WglDevice {
                 &mut surface_texture.local_gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
 
         // Unregister the texture from GL/DX interop.
         let ok = unsafe {
@@ -1165,7 +1141,7 @@ impl WglDevice {
                 surface_texture.local_gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
         surface_texture.local_gl_dx_interop_object = INVALID_HANDLE_VALUE;
 
         // Destroy the GL texture.
@@ -1197,7 +1173,7 @@ impl WglDevice {
                 &mut gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
     }
 
     pub(crate) fn unlock_surface(&self, surface: &WglSurface) {
@@ -1221,7 +1197,7 @@ impl WglDevice {
                 &mut gl_dx_interop_object,
             )
         };
-        assert_ne!(ok, FALSE);
+        assert!(ok.as_bool());
     }
 
     /// Returns a pointer to the underlying surface data for reading or writing by the CPU.
@@ -1291,11 +1267,9 @@ impl WglDevice {
 }
 
 impl Adapter {
-    fn from_dxgi_adapter(dxgi_adapter: &ComPtr<IDXGIAdapter>) -> WglAdapter {
+    fn from_dxgi_adapter(dxgi_adapter: &IDXGIAdapter) -> WglAdapter {
         unsafe {
-            let mut adapter_desc = mem::zeroed();
-            let result = dxgi_adapter.GetDesc(&mut adapter_desc);
-            assert_eq!(result, S_OK);
+            let adapter_desc = dxgi_adapter.GetDesc().unwrap();
 
             let power = if adapter_desc.VendorId == INTEL_PCI_ID {
                 PowerPreference::LowPower
@@ -1325,7 +1299,7 @@ pub(crate) struct DCGuard<'a> {
 impl Drop for HiddenWindow {
     fn drop(&mut self) {
         unsafe {
-            winuser::PostMessageA(self.window, WM_CLOSE, 0, 0);
+            let _ = PostMessageA(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
             if let Some(join_handle) = self.join_handle.take() {
                 drop(join_handle.join());
             }
@@ -1338,7 +1312,7 @@ impl<'a> Drop for DCGuard<'a> {
     fn drop(&mut self) {
         unsafe {
             if let Some(window) = self.window {
-                winuser::ReleaseDC(window, self.dc);
+                ReleaseDC(Some(window), self.dc);
             }
         }
     }
@@ -1357,34 +1331,34 @@ impl HiddenWindow {
 
     #[inline]
     pub(crate) fn get_dc(&self) -> DCGuard<'_> {
-        unsafe { DCGuard::new(winuser::GetDC(self.window), Some(self.window)) }
+        unsafe { DCGuard::new(GetDC(Some(self.window)), Some(self.window)) }
     }
 
     // The thread that creates the window for off-screen contexts.
     fn thread(sender: Sender<SendableHWND>) {
         unsafe {
-            let instance = libloaderapi::GetModuleHandleA(ptr::null_mut());
-            let window_class_name = c"SurfmanHiddenWindow".as_ptr();
-            let mut window_class = mem::zeroed();
-            if winuser::GetClassInfoA(instance, window_class_name, &mut window_class) == FALSE {
+            let instance = GetModuleHandleA(PCSTR::null()).unwrap_or_default();
+            let window_class_name = s!("SurfmanHiddenWindow");
+            let mut window_class = WNDCLASSA::default();
+            if GetClassInfoA(Some(instance.into()), window_class_name, &mut window_class).is_err() {
                 window_class = WNDCLASSA {
                     style: CS_OWNDC,
-                    lpfnWndProc: Some(winuser::DefWindowProcA),
+                    lpfnWndProc: Some(hidden_window_proc),
                     cbClsExtra: 0,
                     cbWndExtra: 0,
-                    hInstance: instance,
-                    hIcon: ptr::null_mut(),
-                    hCursor: ptr::null_mut(),
-                    hbrBackground: COLOR_BACKGROUND as HBRUSH,
-                    lpszMenuName: ptr::null_mut(),
+                    hInstance: instance.into(),
+                    hIcon: Default::default(),
+                    hCursor: Default::default(),
+                    hbrBackground: HBRUSH(COLOR_BACKGROUND.0 as *mut c_void),
+                    lpszMenuName: PCSTR::null(),
                     lpszClassName: window_class_name,
                 };
-                let window_class_atom = winuser::RegisterClassA(&window_class);
+                let window_class_atom = RegisterClassA(&window_class);
                 assert_ne!(window_class_atom, 0);
             }
 
-            let window = winuser::CreateWindowExA(
-                0,
+            let window = CreateWindowExA(
+                WINDOW_EX_STYLE(0),
                 window_class_name,
                 window_class_name,
                 WS_OVERLAPPEDWINDOW,
@@ -1392,24 +1366,34 @@ impl HiddenWindow {
                 0,
                 HIDDEN_WINDOW_SIZE,
                 HIDDEN_WINDOW_SIZE,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                instance,
-                ptr::null_mut(),
-            );
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .unwrap_or_default();
 
             sender.send(SendableHWND(window)).unwrap();
 
-            let mut msg: MSG = mem::zeroed();
-            while winuser::GetMessageA(&mut msg, window, 0, 0) != FALSE {
-                winuser::TranslateMessage(&msg);
-                winuser::DispatchMessageA(&msg);
-                if minwindef::LOWORD(msg.message) as UINT == WM_CLOSE {
+            let mut msg = MSG::default();
+            while GetMessageA(&mut msg, Some(window), 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+                if msg.message & 0xffff == WM_CLOSE {
                     break;
                 }
             }
         }
     }
+}
+
+extern "system" fn hidden_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcA(hwnd, message, wparam, lparam) }
 }
 
 impl<'a> DCGuard<'a> {
@@ -1427,27 +1411,28 @@ fn get_proc_address(symbol_name: &str) -> *const c_void {
         // https://www.khronos.org/opengl/wiki/Load_OpenGL_Functions#Windows
         let symbol_name: CString = CString::new(symbol_name).unwrap();
         let symbol_ptr = symbol_name.as_ptr();
-        let addr = wglGetProcAddress(symbol_ptr) as *const c_void;
-        if !addr.is_null() {
-            return addr;
+        if let Some(addr) = wglGetProcAddress(PCSTR(symbol_ptr.cast())) {
+            return addr as *const c_void;
         }
         OPENGL_LIBRARY.with(|opengl_library| {
-            libloaderapi::GetProcAddress(*opengl_library, symbol_ptr) as *const c_void
+            match GetProcAddress(*opengl_library, PCSTR(symbol_ptr.cast())) {
+                Some(addr) => addr as *const c_void,
+                None => ptr::null(),
+            }
         })
     }
 }
 
 pub(crate) fn set_dc_pixel_format(dc: HDC, pixel_format: c_int) {
     unsafe {
-        let mut pixel_format_descriptor = mem::zeroed();
-        let pixel_format_count = wingdi::DescribePixelFormat(
+        let mut pixel_format_descriptor = PIXELFORMATDESCRIPTOR::default();
+        let pixel_format_count = DescribePixelFormat(
             dc,
             pixel_format,
-            mem::size_of::<PIXELFORMATDESCRIPTOR>() as UINT,
-            &mut pixel_format_descriptor,
+            mem::size_of::<PIXELFORMATDESCRIPTOR>() as u32,
+            Some(&mut pixel_format_descriptor),
         );
         assert_ne!(pixel_format_count, 0);
-        let ok = wingdi::SetPixelFormat(dc, pixel_format, &pixel_format_descriptor);
-        assert_ne!(ok, FALSE);
+        SetPixelFormat(dc, pixel_format, &pixel_format_descriptor).unwrap();
     }
 }

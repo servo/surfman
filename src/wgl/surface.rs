@@ -9,12 +9,10 @@ use crate::{ContextID, Error, Surface, SurfaceInfo};
 use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
 use std::thread;
-use winapi::shared::minwindef::FALSE;
-use winapi::shared::ntdef::HANDLE;
-use winapi::um::d3d11::ID3D11Texture2D;
-use winapi::um::wingdi;
-use winapi::um::winuser;
-use wio::com::ComPtr;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+use windows::Win32::Graphics::OpenGL::SwapBuffers;
 
 /// A surface bound to a WGL context.
 pub(crate) enum WglSurface {
@@ -31,7 +29,7 @@ pub(crate) struct WglWindowBinding {
 
 /// The WGL objects of a [`Direct3dSurface`].
 pub(crate) struct WglBufferBinding {
-    pub(crate) d3d11_texture: ComPtr<ID3D11Texture2D>,
+    pub(crate) d3d11_texture: ID3D11Texture2D,
     pub(crate) gl_dx_interop_object: HANDLE,
     pub(crate) gl_texture: Option<glow::Texture>,
     pub(crate) gl_framebuffer: Option<glow::Framebuffer>,
@@ -43,7 +41,7 @@ pub(crate) struct WglBufferBinding {
 pub struct WglSurfaceTexture {
     pub(crate) surface: Direct3dSurface,
     #[allow(dead_code)]
-    pub(crate) local_d3d11_texture: ComPtr<ID3D11Texture2D>,
+    pub(crate) local_d3d11_texture: ID3D11Texture2D,
     pub(crate) local_gl_dx_interop_object: HANDLE,
     pub(crate) gl_texture: Option<glow::Texture>,
     pub(crate) phantom: PhantomData<*const ()>,
@@ -90,10 +88,9 @@ impl Win32Surface {
 
     pub(crate) fn present_wgl(&self) -> Result<(), Error> {
         self.wgl()?;
-        let dc = unsafe { winuser::GetDC(self.window) };
-        let ok = unsafe { wingdi::SwapBuffers(dc) };
-        assert_ne!(ok, FALSE);
-        unsafe { winuser::ReleaseDC(self.window, dc) };
+        let dc = unsafe { GetDC(Some(self.window)) };
+        unsafe { SwapBuffers(dc) }.unwrap();
+        unsafe { ReleaseDC(Some(self.window), dc) };
         Ok(())
     }
 }

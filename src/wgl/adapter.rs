@@ -7,7 +7,8 @@
 use crate::{AdapterPreferences, PowerPreference, RenderingPreference};
 use log::warn;
 use std::ffi::CStr;
-use winapi::um::libloaderapi;
+use windows::core::PCSTR;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
 static NVIDIA_GPU_SELECT_SYMBOL: &CStr = c"NvOptimusEnablement";
 static AMD_GPU_SELECT_SYMBOL: &CStr = c"AmdPowerXpressRequestHighPerformance";
@@ -23,14 +24,15 @@ impl WglAdapter {
 
     pub(crate) fn set_exported_variables(&self) {
         unsafe {
-            let current_module = libloaderapi::GetModuleHandleA(std::ptr::null());
-            assert!(!current_module.is_null());
-            let nvidia_gpu_select_variable: *mut i32 =
-                libloaderapi::GetProcAddress(current_module, NVIDIA_GPU_SELECT_SYMBOL.as_ptr())
-                    as *mut i32;
-            let amd_gpu_select_variable: *mut i32 =
-                libloaderapi::GetProcAddress(current_module, AMD_GPU_SELECT_SYMBOL.as_ptr())
-                    as *mut i32;
+            let current_module = GetModuleHandleA(PCSTR::null()).unwrap();
+            let lookup_variable = |symbol: &CStr| -> *mut i32 {
+                match GetProcAddress(current_module, PCSTR(symbol.as_ptr().cast())) {
+                    Some(variable) => variable as *mut i32,
+                    None => std::ptr::null_mut(),
+                }
+            };
+            let nvidia_gpu_select_variable = lookup_variable(NVIDIA_GPU_SELECT_SYMBOL);
+            let amd_gpu_select_variable = lookup_variable(AMD_GPU_SELECT_SYMBOL);
             if nvidia_gpu_select_variable.is_null() || amd_gpu_select_variable.is_null() {
                 println!(
                     "surfman: Could not find the NVIDIA and/or AMD GPU selection symbols. \

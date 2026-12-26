@@ -13,20 +13,20 @@ use std::borrow::Cow;
 use std::ffi::CStr;
 use std::mem;
 use std::os::raw::{c_char, c_int, c_uint, c_void};
-use std::ptr;
 use std::sync::LazyLock;
 use std::thread;
-use winapi::shared::minwindef::{BOOL, FALSE, FLOAT, HMODULE, LPARAM, LPVOID, LRESULT, UINT};
-use winapi::shared::minwindef::{WORD, WPARAM};
-use winapi::shared::ntdef::{HANDLE, LPCSTR};
-use winapi::shared::windef::{HBRUSH, HDC, HGLRC, HWND};
-use winapi::um::libloaderapi;
-use winapi::um::wingdi::{self, PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW, PFD_MAIN_PLANE};
-use winapi::um::wingdi::{wglCreateContext, wglDeleteContext, wglGetCurrentContext};
-use winapi::um::wingdi::{wglGetCurrentDC, wglGetProcAddress, wglMakeCurrent};
-use winapi::um::wingdi::{PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR};
-use winapi::um::winuser::{
-    self, COLOR_BACKGROUND, CREATESTRUCTA, CS_OWNDC, WM_CREATE, WNDCLASSA, WS_OVERLAPPEDWINDOW,
+use windows::core::{s, BOOL, PCSTR};
+use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetDC, COLOR_BACKGROUND, HBRUSH, HDC};
+use windows::Win32::Graphics::OpenGL::{
+    wglCreateContext, wglDeleteContext, wglGetCurrentContext, wglGetCurrentDC, wglGetProcAddress,
+    wglMakeCurrent, ChoosePixelFormat, SetPixelFormat, HGLRC, PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW,
+    PFD_MAIN_PLANE, PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, LoadLibraryA};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExA, DefWindowProcA, DestroyWindow, RegisterClassA, CREATESTRUCTA, CS_OWNDC,
+    WINDOW_EX_STYLE, WM_CREATE, WNDCLASSA, WS_OVERLAPPEDWINDOW,
 };
 
 type GLenum = c_uint;
@@ -49,16 +49,16 @@ pub(crate) struct WGLPixelFormatExtensionFunctions {
     pub(crate) ChoosePixelFormatARB: unsafe extern "C" fn(
         hdc: HDC,
         piAttribIList: *const c_int,
-        pfAttribFList: *const FLOAT,
-        nMaxFormats: UINT,
+        pfAttribFList: *const f32,
+        nMaxFormats: u32,
         piFormats: *mut c_int,
-        nNumFormats: *mut UINT,
+        nNumFormats: *mut u32,
     ) -> BOOL,
     pub(crate) GetPixelFormatAttribivARB: unsafe extern "C" fn(
         hdc: HDC,
         iPixelFormat: c_int,
         iLayerPlane: c_int,
-        nAttributes: UINT,
+        nAttributes: u32,
         piAttributes: *const c_int,
         piValues: *mut c_int,
     ) -> BOOL,
@@ -118,7 +118,7 @@ pub struct NativeContext(pub HGLRC);
 thread_local! {
     pub(crate) static OPENGL_LIBRARY: HMODULE = {
         unsafe {
-            libloaderapi::LoadLibraryA(c"opengl32.dll".as_ptr())
+            LoadLibraryA(s!("opengl32.dll")).unwrap_or_default()
         }
     };
 }
@@ -134,7 +134,7 @@ impl NativeContext {
     pub fn current() -> Result<NativeContext, Error> {
         unsafe {
             let glrc = wglGetCurrentContext();
-            if !glrc.is_null() {
+            if !glrc.is_invalid() {
                 Ok(NativeContext(glrc))
             } else {
                 Err(Error::NoCurrentContext)
@@ -145,31 +145,31 @@ impl NativeContext {
 
 fn extension_loader_thread() -> WGLExtensionFunctions {
     unsafe {
-        let instance = libloaderapi::GetModuleHandleA(ptr::null_mut());
-        let window_class_name = c"SurfmanFalseWindow".as_ptr();
+        let instance = GetModuleHandleA(PCSTR::null()).unwrap_or_default();
+        let window_class_name = s!("SurfmanFalseWindow");
         let window_class = WNDCLASSA {
             style: CS_OWNDC,
             lpfnWndProc: Some(extension_loader_window_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
-            hInstance: instance,
-            hIcon: ptr::null_mut(),
-            hCursor: ptr::null_mut(),
-            hbrBackground: COLOR_BACKGROUND as HBRUSH,
-            lpszMenuName: ptr::null_mut(),
+            hInstance: instance.into(),
+            hIcon: Default::default(),
+            hCursor: Default::default(),
+            hbrBackground: HBRUSH(COLOR_BACKGROUND.0 as *mut c_void),
+            lpszMenuName: PCSTR::null(),
             lpszClassName: window_class_name,
         };
-        let window_class_atom = winuser::RegisterClassA(&window_class);
+        let window_class_atom = RegisterClassA(&window_class);
         assert_ne!(window_class_atom, 0);
 
         let mut extension_functions = WGLExtensionFunctions::default();
         // The `lpClassName` parameter of `CreateWindowExA()` takes either
         // a pointer to a null-terminated c string, or an `ATOM` / `u16` encoded
         // in the lower bytes of the pointer type. We do the latter by forcing an
-        // `as` cast of the ATOM to the pointer type `LPCSTR`.
-        let lp_class_name = window_class_atom as LPCSTR;
-        let window = winuser::CreateWindowExA(
-            0,
+        // `as` cast of the ATOM to the pointer type `PCSTR`.
+        let lp_class_name = PCSTR(window_class_atom as usize as *const u8);
+        let window = CreateWindowExA(
+            WINDOW_EX_STYLE(0),
             lp_class_name,
             window_class_name,
             WS_OVERLAPPEDWINDOW,
@@ -177,13 +177,15 @@ fn extension_loader_thread() -> WGLExtensionFunctions {
             0,
             640,
             480,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            instance,
-            &mut extension_functions as *mut WGLExtensionFunctions as LPVOID,
+            None,
+            None,
+            Some(instance.into()),
+            Some(&mut extension_functions as *mut WGLExtensionFunctions as *const c_void),
         );
 
-        winuser::DestroyWindow(window);
+        if let Ok(window) = window {
+            let _ = DestroyWindow(window);
+        }
 
         extension_functions
     }
@@ -192,7 +194,7 @@ fn extension_loader_thread() -> WGLExtensionFunctions {
 #[allow(non_snake_case)]
 extern "system" fn extension_loader_window_proc(
     hwnd: HWND,
-    uMsg: UINT,
+    uMsg: u32,
     wParam: WPARAM,
     lParam: LPARAM,
 ) -> LRESULT {
@@ -200,7 +202,7 @@ extern "system" fn extension_loader_window_proc(
         match uMsg {
             WM_CREATE => {
                 let pixel_format_descriptor = PIXELFORMATDESCRIPTOR {
-                    nSize: mem::size_of::<PIXELFORMATDESCRIPTOR>() as WORD,
+                    nSize: mem::size_of::<PIXELFORMATDESCRIPTOR>() as u16,
                     nVersion: 1,
                     dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
                     iPixelType: PFD_TYPE_RGBA,
@@ -221,7 +223,7 @@ extern "system" fn extension_loader_window_proc(
                     cDepthBits: 24,
                     cStencilBits: 8,
                     cAuxBuffers: 0,
-                    iLayerType: PFD_MAIN_PLANE,
+                    iLayerType: PFD_MAIN_PLANE.0 as u8,
                     bReserved: 0,
                     dwLayerMask: 0,
                     dwVisibleMask: 0,
@@ -229,22 +231,19 @@ extern "system" fn extension_loader_window_proc(
                 };
 
                 // Create a false GL context.
-                let dc = winuser::GetDC(hwnd);
-                let pixel_format = wingdi::ChoosePixelFormat(dc, &pixel_format_descriptor);
+                let dc = GetDC(Some(hwnd));
+                let pixel_format = ChoosePixelFormat(dc, &pixel_format_descriptor);
                 assert_ne!(pixel_format, 0);
-                let mut ok = wingdi::SetPixelFormat(dc, pixel_format, &pixel_format_descriptor);
-                assert_ne!(ok, FALSE);
-                let gl_context = wglCreateContext(dc);
-                assert!(!gl_context.is_null());
-                ok = wglMakeCurrent(dc, gl_context);
-                assert_ne!(ok, FALSE);
+                SetPixelFormat(dc, pixel_format, &pixel_format_descriptor).unwrap();
+                let gl_context = wglCreateContext(dc).unwrap();
+                wglMakeCurrent(dc, gl_context).unwrap();
 
                 // Detect extensions.
-                let create_struct = lParam as *mut CREATESTRUCTA;
+                let create_struct = lParam.0 as *mut CREATESTRUCTA;
                 let wgl_extension_functions =
                     (*create_struct).lpCreateParams as *mut WGLExtensionFunctions;
                 (*wgl_extension_functions).GetExtensionsStringARB =
-                    mem::transmute(wglGetProcAddress(c"wglGetExtensionsStringARB".as_ptr()));
+                    mem::transmute(wglGetProcAddress(s!("wglGetExtensionsStringARB")));
                 let extensions = match (*wgl_extension_functions).GetExtensionsStringARB {
                     Some(wglGetExtensionsStringARB) => {
                         CStr::from_ptr(wglGetExtensionsStringARB(dc)).to_string_lossy()
@@ -257,54 +256,53 @@ extern "system" fn extension_loader_window_proc(
                     if extension == "WGL_ARB_pixel_format" {
                         (*wgl_extension_functions).pixel_format_functions =
                             Some(WGLPixelFormatExtensionFunctions {
-                                ChoosePixelFormatARB: mem::transmute(wglGetProcAddress(
-                                    c"wglChoosePixelFormatARB".as_ptr(),
-                                )),
-                                GetPixelFormatAttribivARB: mem::transmute(wglGetProcAddress(
-                                    c"wglGetPixelFormatAttribivARB".as_ptr(),
-                                )),
+                                ChoosePixelFormatARB: mem::transmute(wglGetProcAddress(s!(
+                                    "wglChoosePixelFormatARB"
+                                ))),
+                                GetPixelFormatAttribivARB: mem::transmute(wglGetProcAddress(s!(
+                                    "wglGetPixelFormatAttribivARB"
+                                ))),
                             });
                         continue;
                     }
                     if extension == "WGL_ARB_create_context" {
-                        (*wgl_extension_functions).CreateContextAttribsARB = mem::transmute(
-                            wglGetProcAddress(c"wglCreateContextAttribsARB".as_ptr()),
-                        );
+                        (*wgl_extension_functions).CreateContextAttribsARB =
+                            mem::transmute(wglGetProcAddress(s!("wglCreateContextAttribsARB")));
                         continue;
                     }
                     if extension == "WGL_NV_DX_interop" {
                         (*wgl_extension_functions).dx_interop_functions =
                             Some(WGLDXInteropExtensionFunctions {
-                                DXCloseDeviceNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXCloseDeviceNV".as_ptr(),
-                                )),
-                                DXLockObjectsNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXLockObjectsNV".as_ptr(),
-                                )),
-                                DXOpenDeviceNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXOpenDeviceNV".as_ptr(),
-                                )),
-                                DXRegisterObjectNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXRegisterObjectNV".as_ptr(),
-                                )),
-                                DXSetResourceShareHandleNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXSetResourceShareHandleNV".as_ptr(),
-                                )),
-                                DXUnlockObjectsNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXUnlockObjectsNV".as_ptr(),
-                                )),
-                                DXUnregisterObjectNV: mem::transmute(wglGetProcAddress(
-                                    c"wglDXUnregisterObjectNV".as_ptr(),
-                                )),
+                                DXCloseDeviceNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXCloseDeviceNV"
+                                ))),
+                                DXLockObjectsNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXLockObjectsNV"
+                                ))),
+                                DXOpenDeviceNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXOpenDeviceNV"
+                                ))),
+                                DXRegisterObjectNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXRegisterObjectNV"
+                                ))),
+                                DXSetResourceShareHandleNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXSetResourceShareHandleNV"
+                                ))),
+                                DXUnlockObjectsNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXUnlockObjectsNV"
+                                ))),
+                                DXUnregisterObjectNV: mem::transmute(wglGetProcAddress(s!(
+                                    "wglDXUnregisterObjectNV"
+                                ))),
                             });
                         continue;
                     }
                 }
 
-                wglDeleteContext(gl_context);
-                0
+                let _ = wglDeleteContext(gl_context);
+                LRESULT(0)
             }
-            _ => winuser::DefWindowProcA(hwnd, uMsg, wParam, lParam),
+            _ => DefWindowProcA(hwnd, uMsg, wParam, lParam),
         }
     }
 }
@@ -359,7 +357,7 @@ impl Drop for CurrentContextGuard {
     #[inline]
     fn drop(&mut self) {
         unsafe {
-            wglMakeCurrent(self.old_dc, self.old_glrc);
+            let _ = wglMakeCurrent(self.old_dc, self.old_glrc);
         }
     }
 }
