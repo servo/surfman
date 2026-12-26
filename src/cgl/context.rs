@@ -1,14 +1,15 @@
 //! Wrapper for Core OpenGL contexts.
 
-use super::ffi::{CGLReleaseContext, CGLRetainContext};
+use objc2_open_gl::{
+    CGLContextObj, CGLGetCurrentContext, CGLPixelFormatObj, CGLReleaseContext,
+    CGLReleasePixelFormat, CGLRetainContext, CGLRetainPixelFormat, CGLSetCurrentContext,
+};
+
 use crate::cgl::surface::CglSurface;
 use crate::context::ContextID;
 use crate::surface::Framebuffer;
 use crate::{Error, Gl};
 
-use cgl::CGLContextObj;
-use cgl::{CGLGetCurrentContext, CGLPixelFormatObj};
-use cgl::{CGLReleasePixelFormat, CGLRetainPixelFormat, CGLSetCurrentContext};
 use std::ptr;
 use std::rc::Rc;
 use std::thread;
