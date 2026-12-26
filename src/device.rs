@@ -1,6 +1,6 @@
 //! A platform-independent representation of a display device.
 
-#[cfg(any(android_platform, angle, free_unix, ohos_platform))]
+#[cfg(any(android_platform, angle, angle_metal, free_unix, ohos_platform))]
 use crate::base::egl::device::EglDevice;
 use crate::macros::{dispatch, enum_conversion};
 use crate::{
@@ -15,6 +15,8 @@ use std::os::raw::c_void;
 
 #[cfg(all(windows_platform, feature = "sm-angle"))]
 use crate::angle::device::AngleDevice;
+#[cfg(angle_metal)]
+use crate::angle_metal::device::AngleMetalDevice;
 #[cfg(macos_platform)]
 use crate::cgl::device::CglDevice;
 #[cfg(any(android_platform, ohos_platform))]
@@ -35,6 +37,9 @@ pub enum Device {
     /// An ANGLE device for Windows systems.
     #[cfg(all(windows_platform, feature = "sm-angle"))]
     Angle(AngleDevice),
+    /// An ANGLE on Metal device for macOS systems.
+    #[cfg(angle_metal)]
+    AngleMetal(AngleMetalDevice),
     /// A device for Apple systems.
     #[cfg(macos_platform)]
     Cgl(CglDevice),
@@ -57,6 +62,14 @@ pub enum Device {
 
 #[cfg(all(windows_platform, feature = "sm-angle"))]
 enum_conversion!(Device, Angle, AngleDevice, angle, IncompatibleDevice);
+#[cfg(angle_metal)]
+enum_conversion!(
+    Device,
+    AngleMetal,
+    AngleMetalDevice,
+    angle_metal,
+    IncompatibleDevice
+);
 #[cfg(macos_platform)]
 enum_conversion!(Device, Cgl, CglDevice, cgl, IncompatibleDevice);
 #[cfg(any(android_platform, ohos_platform))]
@@ -385,13 +398,18 @@ impl Device {
 
     /// Returns a structure holding pointers to the raw EGL objects
     /// backing a Surfman device and context (if present).
-    #[cfg(any(android_platform, angle, free_unix, ohos_platform))]
+    #[cfg(any(android_platform, angle, angle_metal, free_unix, ohos_platform))]
     pub fn egl_device(&self, context: Option<&Context>) -> Result<EglDevice, Error> {
         use crate::base::egl::device::lookup_egl_extension;
 
         let (egl_display, egl_context) = match self {
             #[cfg(all(windows_platform, feature = "sm-angle"))]
             Device::Angle(device) => (
+                device.egl_display,
+                context.map(|c| device.native_context(c).egl_context),
+            ),
+            #[cfg(angle_metal)]
+            Device::AngleMetal(device) => (
                 device.egl_display,
                 context.map(|c| device.native_context(c).egl_context),
             ),
