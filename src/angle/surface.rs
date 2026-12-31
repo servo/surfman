@@ -11,9 +11,8 @@ use crate::{EglContextDescriptor, Error, Surface, SurfaceInfo};
 use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
 use std::thread;
-use winapi::shared::dxgi::IDXGIKeyedMutex;
-use winapi::um::d3d11;
-use wio::com::ComPtr;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
 
 /// A surface bound to an ANGLE context.
 pub(crate) enum AngleSurface {
@@ -33,15 +32,15 @@ pub(crate) struct AngleBufferBinding {
     pub(crate) egl_surface: EGLSurface,
     pub(crate) context_descriptor: EglContextDescriptor,
     pub(crate) synchronization: Synchronization,
-    // We keep a reference to the ComPtr in order to keep its refcount from becoming zero
-    pub(crate) texture: Option<ComPtr<d3d11::ID3D11Texture2D>>,
+    // We keep a reference to the texture in order to keep its refcount from becoming zero
+    pub(crate) texture: Option<ID3D11Texture2D>,
 }
 
 /// An implementation of [`crate::SurfaceTexture`] for Angle on Windows.
 pub struct AngleSurfaceTexture {
     pub(crate) surface: Direct3dSurface,
     pub(crate) local_egl_surface: EGLSurface,
-    pub(crate) local_keyed_mutex: Option<ComPtr<IDXGIKeyedMutex>>,
+    pub(crate) local_keyed_mutex: Option<IDXGIKeyedMutex>,
     pub(crate) gl_texture: Option<glow::Texture>,
     pub(crate) phantom: PhantomData<*const ()>,
 }
@@ -69,7 +68,7 @@ impl Debug for AngleSurfaceTexture {
 }
 
 pub(crate) enum Synchronization {
-    KeyedMutex(ComPtr<IDXGIKeyedMutex>),
+    KeyedMutex(IDXGIKeyedMutex),
     GLFinish,
     None,
 }

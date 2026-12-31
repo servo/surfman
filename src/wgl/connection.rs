@@ -60,8 +60,7 @@ impl WglConnection {
     /// The handle can be created by calling `wglDXOpenDeviceNV` from the `WGL_NV_DX_interop`
     /// extension.
     ///
-    /// This method increases the reference count on the Direct3D 11 device and takes ownership of
-    /// the GL/DX interop handle.
+    /// This method takes ownership of the GL/DX interop handle.
     #[inline]
     pub unsafe fn create_device_from_native_device(
         &self,

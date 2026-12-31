@@ -12,10 +12,9 @@ use crate::{
     Adapter, AdapterPreferences, Device, Error, GLApi, PowerPreference, RenderingPreference,
 };
 
-use winapi::shared::minwindef::UINT;
-use winapi::um::d3dcommon::{D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP};
 
-const INTEL_PCI_ID: UINT = 0x8086;
+const INTEL_PCI_ID: u32 = 0x8086;
 
 /// A no-op connection.
 ///
