@@ -198,8 +198,6 @@ impl AngleDevice {
     }
 
     /// Returns the underlying native device type.
-    ///
-    /// The reference count on the underlying Direct3D device is increased before returning it.
     #[inline]
     pub fn native_device(&self) -> NativeDevice {
         NativeDevice {

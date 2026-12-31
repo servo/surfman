@@ -52,7 +52,7 @@ impl AngleAdapter {
                 };
                 if choose_this {
                     return Ok(Self {
-                        dxgi_adapter: dxgi_adapter_1.cast().unwrap(),
+                        dxgi_adapter: dxgi_adapter_1.into(),
                         d3d_driver_type,
                     });
                 }
@@ -66,7 +66,7 @@ impl AngleAdapter {
                 .map_err(|_| Error::NoAdapterFound)?;
 
             Ok(Self {
-                dxgi_adapter: dxgi_adapter_1.cast().unwrap(),
+                dxgi_adapter: dxgi_adapter_1.into(),
                 d3d_driver_type,
             })
         }

@@ -199,8 +199,6 @@ impl WglDevice {
     }
 
     /// Returns the associated Direct3D 11 device and GL/DX interop device handle.
-    ///
-    /// The reference count on the D3D 11 device is increased before returning.
     #[inline]
     pub fn native_device(&self) -> NativeDevice {
         NativeDevice {
@@ -1376,7 +1374,7 @@ impl HiddenWindow {
             sender.send(SendableHWND(window)).unwrap();
 
             let mut msg = MSG::default();
-            while GetMessageA(&mut msg, Some(window), 0, 0).as_bool() {
+            while GetMessageA(&mut msg, Some(window), 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageA(&msg);
                 if msg.message & 0xffff == WM_CLOSE {
