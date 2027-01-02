@@ -302,6 +302,8 @@ impl EGLBackedContext {
                 Ok(())
             }
             Framebuffer::Surface(EGLBackedSurface::Buffer(_)) => Err(Error::NoWidgetAttached),
+            #[cfg(angle_metal)]
+            Framebuffer::Surface(EGLBackedSurface::IoSurface(_)) => Err(Error::NoWidgetAttached),
             Framebuffer::None | Framebuffer::External(_) => Ok(()),
         }
     }
